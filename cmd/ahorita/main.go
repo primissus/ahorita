@@ -167,7 +167,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, e env) int {
 			}
 			continue
 		}
-		if s.json {
+		if s.json || res.Structured == "json" {
 			data, err := json.Marshal(res)
 			if err != nil {
 				fmt.Fprintf(stderr, "ahorita: %v\n", err)
@@ -179,7 +179,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, e env) int {
 			}
 			continue
 		}
-		if s.yaml {
+		if s.yaml || res.Structured == "yaml" {
 			doc := strings.TrimRight(expr.MarshalYAML(res), "\n")
 			if yamlDocs > 0 {
 				doc = "---\n" + doc

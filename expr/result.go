@@ -27,6 +27,10 @@ type Result struct {
 	Note    string       `json:"note,omitempty"`
 	Explain []ResultStep `json:"explain,omitempty"`
 	Error   *Error       `json:"error,omitempty"`
+
+	// Structured is "json" or "yaml" when a ", format json|yaml" stage asked for
+	// structured output; front ends honor it like --json / --yaml.
+	Structured string `json:"-"`
 }
 
 // Run evaluates, formats and explains in one call. It never returns a Go error:
@@ -40,6 +44,14 @@ func Run(input string, ctx Context, o Options, explain bool) Result {
 		}
 	}
 
+	if _, pat, ok := splitFormatStage(input); ok {
+		if pat == "" {
+			res.Error = &Error{Pos: len(input), Msg: "format needs a preset or pattern", Expected: []string{"human", "short", "iso", "json", "yaml", "a pattern"}}
+			return res
+		}
+		o.Pattern = pat // the in-prompt format wins over -f
+	}
+
 	steps, _, err := evalPipeline(input, ctx)
 	if err != nil {
 		res.Error = toExprError(err)
@@ -48,8 +60,11 @@ func Run(input string, ctx Context, o Options, explain bool) Result {
 
 	v := steps[len(steps)-1].Value
 	fmtOpts := o
-	if strings.EqualFold(o.Pattern, "json") || strings.EqualFold(o.Pattern, "yaml") || strings.EqualFold(o.Pattern, "yml") {
-		fmtOpts.Pattern = ""
+	switch strings.ToLower(o.Pattern) {
+	case "json":
+		fmtOpts.Pattern, res.Structured = "", "json"
+	case "yaml", "yml":
+		fmtOpts.Pattern, res.Structured = "", "yaml"
 	}
 	text, err := Format(v, ctx, fmtOpts)
 	if err != nil {

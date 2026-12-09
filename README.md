@@ -141,7 +141,7 @@ Sample `~/.config/ahorita/config.toml`:
 | `range`    | `2d 4h` / start → end       |
 | `relative` | `in 2 days` / `3 weeks ago` |
 
-The default display is ISO. `-f, --format` takes a pattern (`dd-MM-yyyy`, `d/M/yy`, `HH:mm`) or a preset (`iso`, `rfc3339`, `unix`, `human`, `short`, `json`, `yaml`).
+The default display is ISO. `-f, --format` takes a pattern (`dd-MM-yyyy`, `d/M/yy`, `HH:mm`) or a preset (`iso`, `rfc3339`, `unix`, `human`, `short`, `json`, `yaml`). A trailing `, format <preset|pattern>` stage in the expression overrides `-f` for that expression: `today, format dd-MM-yyyy`, `now | format human`, `today, format json`. It must be the last stage; everything after `format` is the pattern (quotes optional).
 
 **Presets**
 
