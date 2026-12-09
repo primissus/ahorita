@@ -55,6 +55,7 @@ func evalPipeline(input string, ctx Context) ([]Step, Lang, error) {
 		}
 	}
 
+	input, _, _ = splitFormatStage(input)
 	parsed, err := ParseWithAliases(input, cfgLang, ctx.Cfg.Aliases)
 	if err != nil {
 		return nil, "", err
