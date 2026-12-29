@@ -276,6 +276,8 @@ now to california        → states, countries & major cities (seattle, guadalaj
 now to los_angels        → fuzzy prefix, substring & typo matching (rejected under --strict)
 (now - 1 business day) to los_angeles
 now to JST               → fixed-offset abbreviations (EST, PST, CET, JST, …; ambiguous like CST error)
+18:00 - 9:00             → time of day minus time of day is a duration (9h)
+18:00 - 9:00, in minutes, *5, -30m * 5, + (8:00 pst, in cst)  → parentheses can hold a pipeline
 now to +09:00            → offsets (+09:00, -06:00, +9, UTC+2, GMT-5)
 ```
 Names containing a keyword (`"Port of Spain"`, `"Ciudad de México"`) still need quotes; places starting with articles (`Los Angeles`, `La Paz`, `El Salvador`, `Las Vegas`, `LA`) work unquoted.

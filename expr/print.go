@@ -42,6 +42,8 @@ func (n Node) String() string {
 		return strings.Join(parts, " ")
 	case "input":
 		return ""
+	case "pipe":
+		return "(" + Expr{Stages: n.Args}.String() + ")"
 	case "round", "ceil", "floor", "abs":
 		if len(n.Args) > 0 {
 			return n.Op + "(" + n.Args[0].String() + ")"

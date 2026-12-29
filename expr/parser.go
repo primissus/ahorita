@@ -627,20 +627,23 @@ func (p *parser) parsePostfix(afterMul bool) (Node, error) {
 		return Node{}, err
 	}
 	for {
-		if canTakeClock(n.Op) && p.startsClock() {
-			c, err := p.parseClock()
-			if err != nil {
-				return Node{}, err
-			}
-			n = Node{Op: "at", Pos: n.Pos, Args: []Node{n, c}}
-			// A bare zone name right after the clock: "sat 12:30 pm pst".
+		// A bare zone name right after a clock: "8:00 pst", "sat 12:30 pm pst".
+		if n.Op == "clock" || n.Op == "at" {
 			if t := p.cur(); t.Kind == Word && t.Key == "" && p.looksLikeZone(t.Text) {
 				z, err := p.parseZone()
 				if err != nil {
 					return Node{}, err
 				}
 				n = Node{Op: "interpret", Pos: n.Pos, Args: []Node{n, z}}
+				continue
 			}
+		}
+		if canTakeClock(n.Op) && p.startsClock() {
+			c, err := p.parseClock()
+			if err != nil {
+				return Node{}, err
+			}
+			n = Node{Op: "at", Pos: n.Pos, Args: []Node{n, c}}
 			continue
 		}
 		if p.cur().Kind == Op && p.cur().Text == "@" {
@@ -710,10 +713,25 @@ func (p *parser) parsePrimary(afterMul bool) (Node, error) {
 			if err != nil {
 				return Node{}, err
 			}
+			// A pipeline inside parentheses: "(8:00 pst, in cst)".
+			stages := []Node{inner}
+			for c := p.cur(); (c.Kind == Op && (c.Text == "," || c.Text == "|")) || (c.Kind == Word && c.Key == "to"); c = p.cur() {
+				if c.Kind == Op {
+					p.next()
+				}
+				st, err := p.parseStage()
+				if err != nil {
+					return Node{}, err
+				}
+				stages = append(stages, st)
+			}
 			if p.cur().Kind != Op || p.cur().Text != ")" {
 				return Node{}, p.unexpectedErr(p.cur(), ")")
 			}
 			p.next()
+			if len(stages) > 1 {
+				return Node{Op: "pipe", Pos: inner.Pos, Args: stages}, nil
+			}
 			return inner, nil
 		}
 		if tok.Text == "@" && p.peek(1).Kind == Number {

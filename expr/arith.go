@@ -160,9 +160,26 @@ func addSubNumbers(pos int, lhs, rhs Value, sub bool) (Value, error) {
 	return Value{Kind: KNumber, N: n, Unit: unit}, nil
 }
 
+// asDuration turns a number with a unit ("540 minutes") back into a duration
+// when the other side of + or - needs one.
+func asDuration(pos int, v Value, needed bool) (Value, error) {
+	if !needed || v.Kind != KNumber || v.Unit == "" {
+		return v, nil
+	}
+	return numberInUnit(pos, v.N, v.Unit)
+}
+
 func evalAdd(pos int, lhs, rhs Value, ctx Context) (Value, error) {
 	if lhs.Kind == KNumber && rhs.Kind == KNumber {
 		return addSubNumbers(pos, lhs, rhs, false)
+	}
+	lhs, err := asDuration(pos, lhs, rhs.Kind == KDur || rhs.Kind == KDate || rhs.Kind == KDateTime || rhs.Kind == KTime)
+	if err != nil {
+		return Value{}, err
+	}
+	// "<duration> + <moment>" is "<moment> + <duration>".
+	if lhs.Kind == KDur && (rhs.Kind == KDate || rhs.Kind == KDateTime || rhs.Kind == KTime) {
+		lhs, rhs = rhs, lhs
 	}
 	if lhs.Kind == KDur && rhs.Kind == KNumber {
 		var err error
@@ -188,6 +205,10 @@ func evalAdd(pos int, lhs, rhs Value, ctx Context) (Value, error) {
 func evalSub(pos int, lhs, rhs Value, ctx Context) (Value, error) {
 	if lhs.Kind == KNumber && rhs.Kind == KNumber {
 		return addSubNumbers(pos, lhs, rhs, true)
+	}
+	lhs, err := asDuration(pos, lhs, rhs.Kind == KDur)
+	if err != nil {
+		return Value{}, err
 	}
 	if lhs.Kind == KDur && rhs.Kind == KNumber {
 		var err error
@@ -233,6 +254,9 @@ func evalSub(pos int, lhs, rhs Value, ctx Context) (Value, error) {
 			Days:    false,
 			HasEnds: true,
 		}, nil
+	}
+	if lhs.Kind == KTime && rhs.Kind == KTime {
+		return Value{Kind: KDur, D: Duration{Nanos: lhs.T.Sub(rhs.T)}}, nil
 	}
 	return Value{}, &Error{
 		Pos: pos,

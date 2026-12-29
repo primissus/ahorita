@@ -126,6 +126,11 @@ func TestCases(t *testing.T) {
 		{id: "73", input: "1y in quarters", want: "4 quarters"},
 		{id: "74", input: "oncall week = from last friday to this friday", want: "2026-11-13 → 2026-11-13"},
 		{id: "75", input: "oncall week = if today is friday, from today to next friday, else from last friday to this friday", want: "2026-11-13 → 2026-11-13"},
+		{id: "76", input: "14:00 in pst, in cst, -50m * 4", want: "2026-11-14T12:40:00-06:00"},
+		{id: "77", input: "18:00 - 9:00, in minutes, *5, -30m * 5, + (8:00 pst, in cst)", want: "2026-11-16T04:30:00-06:00"},
+		{id: "78", input: "18:00 - 9:00", want: "9h"},
+		{id: "79", input: "8:00 pst, in cst", want: "2026-11-14T10:00:00-06:00"},
+		{id: "80", input: "2026-07-15 8:00 in los_angeles, in cst", want: "2026-07-15T09:00:00-06:00"},
 	}
 
 	for _, tc := range cases {

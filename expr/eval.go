@@ -291,7 +291,7 @@ func isValueOp(op string) bool {
 	case "date", "datetime", "clock", "slash", "unix",
 		"now", "today", "yesterday", "tomorrow",
 		"dur", "num", "ago", "in", "span", "count", "during",
-		"every", "cron", "alias", "if":
+		"every", "cron", "alias", "if", "pipe":
 		return true
 	default:
 		return false
@@ -449,6 +449,18 @@ func (ev *evaluator) node(n Node, in Value) (Value, error) {
 		}
 		return Value{Kind: KDur, D: d, Unit: unit}, nil
 
+	case "pipe":
+		stages, err := orderStages(n.Args, ev.ctx.Cfg.Strict)
+		if err != nil {
+			return Value{}, err
+		}
+		cur := in
+		for _, st := range stages {
+			if cur, err = ev.node(st, cur); err != nil {
+				return Value{}, err
+			}
+		}
+		return cur, nil
 	case "input":
 		return in, nil
 	case "round", "ceil", "floor", "abs", "fix":

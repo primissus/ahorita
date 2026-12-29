@@ -185,6 +185,8 @@ var readmeCases = []readmeCase{
 	{line: "(now - 1 business day) to los_angeles", input: "(now - 1 business day) to los_angeles", want: "2026-11-13T12:30:00-08:00"},
 	// JST is fixed UTC+9: 20:30Z + 9h = next day 05:30+09:00.
 	{line: "now to JST               → fixed-offset abbreviations (EST, PST, CET, JST, …; ambiguous like CST error)", input: "now to JST", want: "2026-11-15T05:30:00+09:00"},
+	{line: "18:00 - 9:00             → time of day minus time of day is a duration (9h)", input: "18:00 - 9:00", want: "9h"},
+	{line: "18:00 - 9:00, in minutes, *5, -30m * 5, + (8:00 pst, in cst)  → parentheses can hold a pipeline", input: "18:00 - 9:00, in minutes, *5, -30m * 5, + (8:00 pst, in cst)", want: "2026-11-16T04:30:00-06:00"},
 	// +09:00 matches JST: 20:30Z + 9h = 2026-11-15T05:30:00+09:00.
 	{line: "now to +09:00            → offsets (+09:00, -06:00, +9, UTC+2, GMT-5)", input: "now to +09:00", want: "2026-11-15T05:30:00+09:00"},
 
