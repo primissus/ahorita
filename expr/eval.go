@@ -200,6 +200,16 @@ func classifyStage(n Node) (stageClass, int) {
 			return classifyStage(n.Args[0])
 		}
 		return classOther, 0
+	case "count":
+		if n.Text == "in" && n.Args[1].Op == "unit" { // "days in month" is about the previous stage
+			return classOther, 0
+		}
+		return classValue, 0
+	case "weeknumber", "dayofyear":
+		if len(n.Args) > 0 {
+			return classValue, 0
+		}
+		return classOther, 0
 	case "+", "-", "*", "/", "neg":
 		cur := n
 		for len(cur.Args) > 0 {
@@ -271,7 +281,7 @@ func classifyStage(n Node) (stageClass, int) {
 				return classPeriod, 4
 			case "month":
 				return classPeriod, 3
-			case "week", "workweek":
+			case "week", "workweek", "weekend":
 				return classPeriod, 2
 			case "day", "businessday":
 				return classPeriod, 1
@@ -615,6 +625,9 @@ func (ev *evaluator) evalNode(n Node, in Value) (Value, error) {
 
 	case "nth":
 		return ev.evalNth(n, in)
+
+	case "weeknumber", "dayofyear":
+		return ev.evalDateFact(n, in)
 
 	case "window":
 		return ev.evalWindow(n, in)

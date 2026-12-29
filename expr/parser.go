@@ -63,7 +63,9 @@ Grammar of ahorita expressions (canonical English keys after Lex + Normalize):
 	             | "cron" String
 	             | "from" add-expr "to" add-expr
 	             | "between" add-expr "and" add-expr
-	             | "howmany" ( unit | weekday ) ( "between" add-expr "and" add-expr | "from" add-expr [ "to" add-expr ] ) ;
+	             | "howmany" ( unit | weekday ) ( "between" add-expr "and" add-expr | "from" add-expr [ "to" add-expr ]
+	                                            | "in" ( unit | of-expr ) )
+	             | ( "weeknumber" | "dayofyear" ) [ [ "of" ] postfix-expr ] ;
 
 	dur          = dur-part { dur-part } ;
 	dur-part     = Quantity(duration-unit) | Number unit ;
@@ -124,6 +126,9 @@ AST Node Op table (contract with the evaluator):
 	span          | -                       | from, to
 	count         | "" | from | since       | unit | weekday, from, to ("from" counts both ends,
 	              |                         | the others are distances)
+	count         | in                      | unit | weekday, unit | period
+	weeknumber    | -                       | optional date
+	dayofyear     | -                       | optional date
 	inclusive     | -                       | wrapped stage node
 	to            | -                       | unit | zone | key
 	key           | keyword text            | -
@@ -189,6 +194,9 @@ func init() {
 	prefix["howmany"] = (*parser).parseCount
 	prefix["alias"] = (*parser).parseAliasNode
 	prefix["if"] = (*parser).parseIf
+	prefix["weekend"] = (*parser).parseWeekend
+	prefix["weeknumber"] = (*parser).parseDateFact
+	prefix["dayofyear"] = (*parser).parseDateFact
 }
 
 type parser struct {
@@ -293,7 +301,7 @@ func ValidateAliasName(name string) (string, error) {
 		return "", &Error{Pos: 0, Msg: fmt.Sprintf("alias name %q conflicts with a built-in keyword", name)}
 	}
 	if len(wordToks) == 3 {
-		if _, ok := resolveSpecialPhrase(folded, wordToks, 0); ok {
+		if _, ok := resolveSpecialPhrase(folded, wordToks, 0, nil); ok {
 			return "", &Error{Pos: 0, Msg: fmt.Sprintf("alias name %q conflicts with a built-in keyword", name)}
 		}
 	}
@@ -1100,7 +1108,7 @@ func (p *parser) parseRelPrefix() (Node, error) {
 		return p.parseNth(relTok.Pos, "last")
 	}
 	if next.Kind == Word {
-		if isUnitKey(next.Key) {
+		if isUnitKey(next.Key) || next.Key == "weekend" {
 			uTok := p.next()
 			rel := Node{
 				Op:   "rel",
@@ -1140,6 +1148,49 @@ func (p *parser) parseRelPrefix() (Node, error) {
 	return Node{}, p.unexpectedErr(next, "a unit", "a weekday", "a month")
 }
 
+// parseWeekend parses a weekend with its relative word after it: "fin de semana pasado".
+func (p *parser) parseWeekend() (Node, error) {
+	tok := p.next()
+	if p.cur().Kind != Word || !isRelKey(p.cur().Key) {
+		return Node{}, p.unexpectedErr(p.cur(), "last", "next", "this")
+	}
+	rel := p.next()
+	return Node{Op: "rel", Pos: tok.Pos, Text: rel.Key, Args: []Node{{Op: "unit", Pos: tok.Pos, Text: "weekend"}}}, nil
+}
+
+// parseDateFact parses "week number [of X]" and "day of year [X]". Without X it is about the input.
+func (p *parser) parseDateFact() (Node, error) {
+	tok := p.next()
+	n := Node{Op: tok.Key, Pos: tok.Pos}
+	hasOf := p.cur().Kind == Word && p.cur().Key == "of"
+	if hasOf {
+		p.next()
+	}
+	if !hasOf && !p.startsFactDate() {
+		return n, nil
+	}
+	arg, err := p.parsePostfix(false)
+	if err != nil {
+		return Node{}, err
+	}
+	n.Args = []Node{arg}
+	return n, nil
+}
+
+func (p *parser) startsFactDate() bool {
+	switch tok := p.cur(); tok.Kind {
+	case Date, DateTime, SlashDate, Number, Quantity:
+		return true
+	case Op:
+		return tok.Text == "("
+	case Word:
+		_, ok := prefix[tok.Key]
+		return ok && tok.Key != "in" && tok.Key != "if"
+	default:
+		return false
+	}
+}
+
 func (p *parser) parseUnitRel() (Node, error) {
 	uTok := p.next()
 	if p.cur().Kind == Word && isRelKey(p.cur().Key) {
@@ -1155,7 +1206,7 @@ func (p *parser) parseUnitRel() (Node, error) {
 		}
 		return rel, nil
 	}
-	if p.cur().Kind == Word && (p.cur().Key == "to" || p.cur().Key == "from" || p.cur().Key == "between") {
+	if p.startsCount() {
 		return p.finishCount(uTok.Pos, Node{Op: "unit", Pos: uTok.Pos, Text: uTok.Key})
 	}
 	return Node{}, p.unexpectedErr(p.cur(), "last", "next", "this")
@@ -1230,7 +1281,7 @@ func (p *parser) parseWeekPrefix() (Node, error) {
 			Args: []Node{{Op: "unit", Pos: wTok.Pos, Text: "week"}},
 		}, nil
 	}
-	if p.cur().Kind == Word && (p.cur().Key == "to" || p.cur().Key == "from" || p.cur().Key == "between") {
+	if p.startsCount() {
 		return p.finishCount(wTok.Pos, Node{Op: "unit", Pos: wTok.Pos, Text: "week"})
 	}
 	return Node{}, p.unexpectedErr(p.cur(), "a week number", "last", "next", "this")
@@ -1517,7 +1568,21 @@ func (p *parser) parseCount() (Node, error) {
 	return p.finishCount(hmTok.Pos, what)
 }
 
+// startsCount reports whether a unit is being counted: "days to X", "days in X".
+func (p *parser) startsCount() bool {
+	tok := p.cur()
+	return tok.Kind == Word && (tok.Key == "to" || tok.Key == "from" || tok.Key == "between" || tok.Key == "in")
+}
+
 func (p *parser) finishCount(pos int, what Node) (Node, error) {
+	if p.cur().Kind == Word && p.cur().Key == "in" {
+		p.next()
+		period, err := p.parsePeriodTarget()
+		if err != nil {
+			return Node{}, err
+		}
+		return Node{Op: "count", Pos: pos, Text: "in", Args: []Node{what, period}}, nil
+	}
 	if p.cur().Kind == Word && p.cur().Key == "to" {
 		p.next()
 		toVal, err := p.parseExpr(bpAdd)
@@ -1699,6 +1764,9 @@ func (p *parser) startsClock() bool {
 }
 
 func (p *parser) unexpectedErr(tok Token, expected ...string) error {
+	if tok.Kind == Illegal && tok.Key == keySpokenClock {
+		return &Error{Pos: tok.Pos, Msg: fmt.Sprintf("%q needs a whole hour with am or pm, like \"quarter to 1pm\"", tok.Text)}
+	}
 	if tok.Kind == Illegal {
 		return &Error{Pos: tok.Pos, Msg: fmt.Sprintf("unexpected character %q", tok.Text)}
 	}

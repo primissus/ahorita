@@ -7,10 +7,12 @@ var vocabEN = map[string]string{
 	// Values
 	"round": "round", "ceil": "ceil", "floor": "floor", "abs": "abs",
 	"fix": "fix", "fixed": "fix",
-	"now":       "now",
-	"today":     "today",
-	"yesterday": "yesterday",
-	"tomorrow":  "tomorrow",
+	"now":                  "now",
+	"today":                "today",
+	"yesterday":            "yesterday",
+	"tomorrow":             "tomorrow",
+	"day after tomorrow":   "dayaftertomorrow",
+	"day before yesterday": "daybeforeyesterday",
 
 	// Relative
 	"last":      "last",
@@ -156,7 +158,8 @@ var vocabEN = map[string]string{
 	"holiday":      "holidays",
 
 	// Time of day
-	"am": "am",
+	"am":   "am",
+	"noon": "noon", "midday": "noon", "midnight": "midnight",
 	"pm": "pm",
 
 	// Zones
@@ -199,6 +202,10 @@ var vocabEN = map[string]string{
 	"is after":    "after",
 	"weekend":     "weekend",
 	"weekends":    "weekend",
+
+	// Date facts
+	"week number": "weeknumber",
+	"day of year": "dayofyear", "day of the year": "dayofyear",
 
 	// Fillers
 	"on":  "",

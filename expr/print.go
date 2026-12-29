@@ -160,6 +160,15 @@ func (n Node) String() string {
 			which = printOrdinal(which)
 		}
 		return which + " " + n.Args[0].String() + " of " + printGrouped(n.Args[1], "+", "-", "*", "/")
+	case "weeknumber", "dayofyear":
+		name := "week number"
+		if n.Op == "dayofyear" {
+			name = "day of year"
+		}
+		if len(n.Args) > 0 {
+			name += " of " + printGrouped(n.Args[0], "+", "-", "*", "/")
+		}
+		return name
 	case "window":
 		return n.Text + " " + n.Args[0].String()
 	case "offset":
@@ -209,6 +218,9 @@ func (n Node) String() string {
 		}
 		return n.Args[0].String() + " .. " + n.Args[1].String()
 	case "count":
+		if n.Text == "in" {
+			return "how many " + printPluralTarget(n.Args[0]) + " in " + printGrouped(n.Args[1], "+", "-", "*", "/")
+		}
 		if len(n.Args) < 3 {
 			return "how many"
 		}

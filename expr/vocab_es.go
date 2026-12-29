@@ -5,11 +5,13 @@ package expr
 // An empty value marks a filler word that Normalize drops.
 var vocabES = map[string]string{
 	// Values
-	"ahora":     "now",
-	"ahorita":   "now",
-	"hoy":       "today",
-	"ayer":      "yesterday",
-	"manana":    "tomorrow",
+	"ahora":         "now",
+	"ahorita":       "now",
+	"hoy":           "today",
+	"ayer":          "yesterday",
+	"manana":        "tomorrow",
+	"pasado manana": "dayaftertomorrow",
+	"antier":        "daybeforeyesterday", "anteayer": "daybeforeyesterday", "antes de ayer": "daybeforeyesterday",
 	"redondear": "round",
 	"redondea":  "round",
 
@@ -155,8 +157,10 @@ var vocabES = map[string]string{
 
 	// Time of day
 	"de la manana": "am",
-	"de la tarde":  "pm",
-	"de la noche":  "pm",
+	"mediodia":     "noon", "al mediodia": "noon", "a mediodia": "noon",
+	"medianoche": "midnight", "a medianoche": "midnight", "a la medianoche": "midnight",
+	"de la tarde": "pm",
+	"de la noche": "pm",
 
 	// Ordinals
 	"primer":  "1st",
@@ -200,6 +204,10 @@ var vocabES = map[string]string{
 	"despues de":      "after",
 	"despues del":     "after",
 	"es despues de":   "after",
+
+	// Date facts
+	"numero de semana": "weeknumber", "semana del ano": "weeknumber",
+	"dia del ano": "dayofyear",
 
 	// Fillers
 	"el":    "",

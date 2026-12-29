@@ -1,6 +1,8 @@
 package expr
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -37,6 +39,11 @@ func NormalizeWithAliases(toks []Token, lang Lang, aliases map[string]string) []
 
 	for i := 0; i < len(toks); {
 		tok := toks[i]
+		if clock, n := spokenClock(toks, i, out); n > 0 {
+			out = append(out, clock)
+			i += n
+			continue
+		}
 		switch tok.Kind {
 		case Word:
 			if strings.Contains(tok.Text, "/") {
@@ -84,6 +91,12 @@ func NormalizeWithAliases(toks []Token, lang Lang, aliases map[string]string) []
 				}
 			}
 
+			if num, numLang, ok := numberWord(toks, i, out); ok {
+				out = append(out, Token{Kind: Number, Text: num, Pos: tok.Pos, Lang: numLang})
+				i++
+				continue
+			}
+
 			if expanded, ok := expandBoundaryAcronym(tok); ok {
 				out = append(out, expanded...)
 				i++
@@ -103,7 +116,7 @@ func NormalizeWithAliases(toks []Token, lang Lang, aliases map[string]string) []
 			for n := maxN; n >= 1; n-- {
 				phrase := joinWordsFolded(toks[i : i+n])
 				if n == 3 {
-					if special, ok := resolveSpecialPhrase(phrase, toks, i); ok {
+					if special, ok := resolveSpecialPhrase(phrase, toks, i, out); ok {
 						out = append(out, special...)
 						i += 3
 						matched = true
@@ -112,14 +125,14 @@ func NormalizeWithAliases(toks []Token, lang Lang, aliases map[string]string) []
 				}
 				if key, tokLang, tie, ok := lookupPhrase(phrase, toks, i, out, lang); ok {
 					if key != "" {
-						out = append(out, Token{
+						out = append(out, expandKey(Token{
 							Kind: Word,
 							Text: joinWordsRaw(toks[i : i+n]),
 							Pos:  tok.Pos,
 							Key:  key,
 							Lang: tokLang,
 							Tie:  tie,
-						})
+						})...)
 					}
 					i += n
 					matched = true
@@ -216,9 +229,221 @@ func fold(s string) string {
 	}, s)
 }
 
-func resolveSpecialPhrase(phrase string, toks []Token, i int) ([]Token, bool) {
+// expandKey replaces the words that stand for other tokens: "noon" is the clock 12:00, and
+// "day after tomorrow" is "(1d after tomorrow)".
+func expandKey(tok Token) []Token {
+	part := func(kind TokenKind, text, key string) Token {
+		return Token{Kind: kind, Text: text, Pos: tok.Pos, Key: key, Lang: tok.Lang}
+	}
+	beside := func(dir, day string) []Token {
+		one := part(Quantity, "1d", "day")
+		one.Num, one.Unit = "1", "d"
+		return []Token{part(Op, "(", ""), one, part(Word, tok.Text, dir), part(Word, tok.Text, day), part(Op, ")", "")}
+	}
+	switch tok.Key {
+	case "noon":
+		return []Token{part(Clock, "12:00", "")}
+	case "midnight":
+		return []Token{part(Clock, "00:00", "")}
+	case "dayaftertomorrow":
+		return beside("after", "tomorrow")
+	case "daybeforeyesterday":
+		return beside("before", "yesterday")
+	default:
+		return []Token{tok}
+	}
+}
+
+var numberWordsEN = map[string]string{
+	"a": "1", "an": "1", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
+	"seven": "7", "eight": "8", "nine": "9", "ten": "10", "eleven": "11", "twelve": "12",
+}
+
+var numberWordsES = map[string]string{
+	"un": "1", "una": "1", "dos": "2", "tres": "3", "cuatro": "4", "cinco": "5", "seis": "6",
+	"siete": "7", "ocho": "8", "nueve": "9", "diez": "10", "once": "11", "doce": "12",
+}
+
+// numberWord reads "two" in "two weeks" or "una" in "una semana". Number words only count before a unit.
+func numberWord(toks []Token, i int, out []Token) (string, Lang, bool) {
+	word := fold(toks[i].Text)
+	if num, ok := numberWordsES[word]; ok && startsUnit(toks[i+1:], vocabES) {
+		return num, ES, true
+	}
+	num, ok := numberWordsEN[word]
+	if !ok || !startsUnit(toks[i+1:], vocabEN) {
+		return "", "", false
+	}
+	// "a" is also the Spanish "to", which follows a value: "2h a min".
+	if word == "a" && len(out) > 0 {
+		prev := out[len(out)-1]
+		opens := prev.Kind == Op && prev.Text != ")"
+		switch prev.Key {
+		case "in", "from", "to", "before", "after", "during", "between", "and", "starting", "is", "isnot", "then", "else", "if", "ago":
+			opens = prev.Key != "ago" || prev.Lang == ES
+		}
+		if !opens {
+			return "", "", false
+		}
+	}
+	return num, EN, true
+}
+
+// startsUnit reports whether toks starts with a unit word of one language: "days", "business days".
+func startsUnit(toks []Token, vocab map[string]string) bool {
+	for n := 1; n <= 2 && n <= len(toks) && toks[n-1].Kind == Word; n++ {
+		if isUnitKey(vocab[joinWordsFolded(toks[:n])]) {
+			return true
+		}
+	}
+	return false
+}
+
+const keySpokenClock = "spokenclock" // an Illegal token: a spoken clock without am or pm
+
+// spokenClock reads "quarter to 1pm", "15 to 1pm", "half past 1pm", "cuarto para la 1pm" and
+// "1 y media pm" as a clock. It returns how many tokens it used, or 0.
+func spokenClock(toks []Token, i int, out []Token) (Token, int) {
+	word := func(k int) string {
+		if k < len(toks) && toks[k].Kind == Word {
+			return fold(toks[k].Text)
+		}
+		return ""
+	}
+	small := func(k, most int) int { // a whole number from 1 to most, or 0
+		if k >= len(toks) || toks[k].Kind != Number || !isDayDigits(toks[k].Text) {
+			return 0
+		}
+		if n, _ := strconv.Atoi(toks[k].Text); n <= most {
+			return n
+		}
+		return 0
+	}
+	result := func(hour, ampm string, minutes, end int, lang Lang, tie bool) (Token, int) {
+		clock := Token{Kind: Clock, Pos: toks[i].Pos, Lang: lang, Tie: tie}
+		text, err := formatClock24(hour, ampm, toks[i].Pos)
+		if ampm == "" || err != nil {
+			clock.Kind, clock.Text, clock.Key = Illegal, joinWordsRaw(toks[i:end]), keySpokenClock
+			return clock, end - i
+		}
+		h, _ := strconv.Atoi(text[:2])
+		total := (h*60 + minutes + 24*60) % (24 * 60)
+		clock.Text = fmt.Sprintf("%02d:%02d", total/60, total%60)
+		return clock, end - i
+	}
+
+	// "1 y cuarto pm", "1 y media de la tarde"
+	if fraction := word(i + 2); small(i, 12) > 0 && word(i+1) == "y" && (fraction == "cuarto" || fraction == "media") {
+		minutes := 15
+		if fraction == "media" {
+			minutes = 30
+		}
+		ampm, size := ampmAt(toks, i+3)
+		return result(toks[i].Text, ampm, minutes, i+3+size, ES, false)
+	}
+
+	at := i
+	if next := word(i + 1); word(i) == "a" && next == "quarter" || word(i) == "un" && next == "cuarto" {
+		at++
+	}
+	minutes := small(at, 59)
+	named := minutes == 0
+	half := word(at) == "half"
+	switch {
+	case half:
+		minutes = 30
+	case word(at) == "quarter" || word(at) == "cuarto":
+		minutes = 15
+	case named:
+		return Token{}, 0
+	}
+
+	at++
+	lang, past := EN, false
+	switch article := word(at + 1); {
+	case word(at) == "past":
+		past = true
+	case word(at) == "to" && !half:
+	case (word(at) == "a" || word(at) == "para") && (article == "la" || article == "las") && !half:
+		lang = ES
+	default:
+		return Token{}, 0
+	}
+	// "from 10 to 1pm" and "nov 15 a las 5pm" aren't spoken clocks.
+	if !named && len(out) > 0 {
+		switch prev := out[len(out)-1].Key; {
+		case prev == "from" || prev == "between" || prev == "of" || isMonthKey(prev):
+			return Token{}, 0
+		}
+	}
+	tie := !named && minutes <= 12 && word(at) != "past" && word(at) != "para" // "10 to 1pm" can be a range
+	at++
+	if lang == ES {
+		at++
+	}
+	if at >= len(toks) {
+		return Token{}, 0
+	}
+
+	hour, ampm, end := "", "", at+1
+	switch t := toks[at]; {
+	case t.Kind == Quantity:
+		if ampm, _ = quantityKey(t.Unit); ampm != "am" && ampm != "pm" {
+			return Token{}, 0
+		}
+		hour = t.Num
+	case small(at, 24) > 0:
+		var size int
+		ampm, size = ampmAt(toks, at+1)
+		hour, end = t.Text, end+size
+	case t.Kind != Clock:
+		return Token{}, 0
+	}
+	if !past {
+		minutes = -minutes
+	}
+	return result(hour, ampm, minutes, end, lang, tie)
+}
+
+// ampmAt reads "pm" or "de la tarde" at toks[k] and returns how many tokens it takes.
+func ampmAt(toks []Token, k int) (string, int) {
+	for n := 1; n <= 3 && k+n <= len(toks) && toks[k+n-1].Kind == Word; n++ {
+		phrase := joinWordsFolded(toks[k : k+n])
+		for _, key := range []string{vocabEN[phrase], vocabES[phrase]} {
+			if key == "am" || key == "pm" {
+				return key, n
+			}
+		}
+	}
+	return "", 0
+}
+
+// besideRel reports whether "fin de semana" at toks[i] has a relative word next to it:
+// "este fin de semana", "fin de semana pasado".
+func besideRel(toks []Token, i int, out []Token) bool {
+	if len(out) > 0 && isRelKey(out[len(out)-1].Key) {
+		return true
+	}
+	rest := toks[min(i+3, len(toks)):]
+	if len(rest) == 0 || rest[0].Kind != Word {
+		return false
+	}
+	switch fold(rest[0].Text) {
+	case "pasado", "proximo", "siguiente", "entrante", "anterior":
+		return true
+	case "que":
+		return len(rest) > 1 && fold(rest[1].Text) == "viene"
+	default:
+		return false
+	}
+}
+
+func resolveSpecialPhrase(phrase string, toks []Token, i int, out []Token) ([]Token, bool) {
 	switch phrase {
 	case "fin de semana":
+		if besideRel(toks, i, out) {
+			return []Token{{Kind: Word, Text: joinWordsRaw(toks[i : i+3]), Pos: toks[i].Pos, Key: "weekend", Lang: ES}}, true
+		}
 		return []Token{
 			{Kind: Word, Text: toks[i].Text, Pos: toks[i].Pos, Key: "end", Lang: ES, Tie: true},
 			{Kind: Word, Text: toks[i+1].Text, Pos: toks[i+1].Pos, Key: "of", Lang: ES},
@@ -245,7 +470,7 @@ func lookupPhrase(phrase string, toks []Token, i int, out []Token, lang Lang) (s
 		key, tokLang, tie := resolveAgo(toks, i, out, lang)
 		return key, tokLang, tie, true
 	case "second", "segundo", "segunda":
-		key, tokLang := resolveSecond(phrase, toks, i)
+		key, tokLang := resolveSecond(phrase, out)
 		return key, tokLang, false, true
 	case "de":
 		return resolveDe(toks, i), ES, false, true
@@ -258,6 +483,9 @@ func lookupPhrase(phrase string, toks []Token, i int, out []Token, lang Lang) (s
 
 	enKey, inEN := vocabEN[phrase]
 	esKey, inES := vocabES[phrase]
+	if len(out) > 0 && splitsPhrase(out[len(out)-1], phrase, enKey+esKey) {
+		return "", "", false, false
+	}
 	switch {
 	case inEN && inES:
 		if enKey == esKey {
@@ -279,6 +507,26 @@ func lookupPhrase(phrase string, toks []Token, i int, out []Token, lang Lang) (s
 	}
 }
 
+// splitsPhrase reports whether the token before a phrase claims part of it, so the phrase must be
+// read word by word.
+func splitsPhrase(prev Token, phrase, key string) bool {
+	switch key {
+	case "dayaftertomorrow", "daybeforeyesterday", "dayofyear", "weeknumber":
+		// "1 day after tomorrow", "last day of year", "100th day of year"
+		switch prev.Key {
+		case "last", "ordinal", "1st", "2nd", "3rd", "4th", "5th":
+			return true
+		}
+		return prev.Kind == Number
+	case "noon", "midnight":
+		// "de 9am al mediodía" is a range, "mañana al mediodía" is a time.
+		isClock := prev.Kind == Clock || prev.Key == "am" || prev.Key == "pm"
+		return isClock && strings.HasPrefix(phrase, "a")
+	default:
+		return false
+	}
+}
+
 func hasSpanishFollower(toks []Token, start int) bool {
 	if start >= len(toks) {
 		return false
@@ -296,7 +544,7 @@ func hasSpanishFollower(toks []Token, start int) bool {
 			return true
 		}
 		if n == 3 {
-			if _, ok := resolveSpecialPhrase(phrase, toks, start); ok {
+			if _, ok := resolveSpecialPhrase(phrase, toks, start, nil); ok {
 				return true
 			}
 		}
@@ -324,12 +572,12 @@ func resolveAgo(toks []Token, i int, out []Token, lang Lang) (string, Lang, bool
 	return "ago", EN, true
 }
 
-func resolveSecond(phrase string, toks []Token, i int) (string, Lang) {
+func resolveSecond(phrase string, out []Token) (string, Lang) {
 	tokLang := ES
 	if phrase == "second" {
 		tokLang = EN
 	}
-	if i > 0 && toks[i-1].Kind == Number {
+	if len(out) > 0 && out[len(out)-1].Kind == Number {
 		return "second", tokLang
 	}
 	return "2nd", tokLang

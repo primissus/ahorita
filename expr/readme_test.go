@@ -44,6 +44,10 @@ var readmeCases = []readmeCase{
 	// Relative / natural language
 	{line: "yesterday                → today - 1d (a date)", input: "yesterday", want: "2026-11-13"},
 	{line: "2d ago                   → now - 2d (keeps the time)", input: "2d ago", want: "2026-11-12T14:30:00-06:00"},
+	{line: "two days ago             → number words up to twelve (an hour ago, in two weeks)", input: "two days ago", want: "2026-11-12T14:30:00-06:00"},
+	{line: "day after tomorrow", input: "day after tomorrow", want: "2026-11-16"},
+	{line: "tomorrow noon            → also midnight, 00:00 of that day", input: "tomorrow noon", want: "2026-11-15T12:00:00-06:00"},
+	{line: "quarter past 1pm         → 13:15 (also half past 1pm, 15 to 1pm; am or pm is required)", input: "quarter past 1pm", want: "13:15"},
 	{line: "last week                → the previous Monday–Sunday (a span)", input: "last week", want: "2026-11-02 → 2026-11-08"},
 	{line: "today - 1w, monday       → snap to that week's Monday", input: "today - 1w, monday", want: "2026-11-02"},
 	{line: "past monday", input: "past monday", want: "2026-11-09"},
@@ -62,6 +66,7 @@ var readmeCases = []readmeCase{
 	{line: "on sept, past year", input: "on sept, past year", want: "2025-09-01 → 2025-09-30"},
 	{line: "last friday of november  → position in a period: first, 2nd, …, last", input: "last friday of november", want: "2026-11-27"},
 	{line: "last business day of month", input: "last business day of month", want: "2026-11-30"},
+	{line: "next weekend             → also this, last", input: "next weekend", want: "2026-11-21 → 2026-11-22"},
 	{line: "3 days after 2026-12-25  → 2026-12-28 (also before, from now)", input: "3 days after 2026-12-25", want: "2026-12-28"},
 	{line: "last 7 days              → a rolling window that includes today (last week is the calendar week)", input: "last 7 days", want: "2026-11-08 → 2026-11-14"},
 
@@ -79,6 +84,9 @@ var readmeCases = []readmeCase{
 	{line: "days to 2027-01-01       → shorthand count from today/now", input: "days to 2027-01-01", want: "48 days"},
 	{line: "days to 2027", input: "days to 2027", want: "48 days"},
 	{line: "days since 2026-01-01    → 317 days", input: "days since 2026-01-01", want: "317 days"},
+	{line: "days in february         → 28 days", input: "days in february", want: "28 days"},
+	{line: "week number of 2026-12-25  → 52", input: "week number of 2026-12-25", want: "52"},
+	{line: "day of year 2026-11-14   → 318", input: "day of year 2026-11-14", want: "318"},
 	{line: "days from 2026-11-16 to 2026-11-20   → counts both ends: 5 days", input: "days from 2026-11-16 to 2026-11-20", want: "5 days"},
 
 	// Conditionals & aliases
@@ -235,6 +243,11 @@ var readmeCases = []readmeCase{
 	{line: "mañana", input: "mañana", want: "2026-11-15"},
 	// now is 2026-11-14T14:30:00-06:00, so 2 days ago keeps 14:30 -> 2026-11-12T14:30:00-06:00.
 	{line: "hace 2 días", input: "hace 2 días", want: "2026-11-12T14:30:00-06:00"},
+	{line: "hace una semana", input: "hace una semana", want: "2026-11-07T14:30:00-06:00"},
+	{line: "pasado mañana            → también antier, anteayer", input: "pasado mañana", want: "2026-11-16"},
+	{line: "mañana al mediodía", input: "mañana al mediodía", want: "2026-11-15T12:00:00-06:00"},
+	{line: "cuarto para la 1pm       → 12:45 (1 y cuarto pm, 1 y media pm)", input: "cuarto para la 1pm", want: "12:45"},
+	{line: "este fin de semana       → sábado y domingo (\"fin de semana\" solo es el fin de la semana)", input: "este fin de semana", want: "2026-11-14 → 2026-11-15"},
 	{line: "la semana pasada", input: "la semana pasada", want: "2026-11-02 → 2026-11-08"},
 	{line: "próximo mes", input: "próximo mes", want: "2026-12-01 → 2026-12-31"},
 	{line: "en 3 meses", input: "en 3 meses", want: "2027-02-14T14:30:00-06:00"},
@@ -244,6 +257,7 @@ var readmeCases = []readmeCase{
 	{line: "3 días después de 2026-12-25", input: "3 días después de 2026-12-25", want: "2026-12-28"},
 	{line: "últimos 7 días", input: "últimos 7 días", want: "2026-11-08 → 2026-11-14"},
 	{line: "cada lunes y miércoles hasta 2026-11-23", input: "cada lunes y miércoles hasta 2026-11-23", want: "2026-11-16\n2026-11-18\n2026-11-23"},
+	{line: "días en febrero", input: "días en febrero", want: "28 days"},
 	// Saturday 2026-11-14 is not Friday, so takes the "sino lunes" branch -> 2026-11-09.
 	{line: "si hoy es viernes, hoy, sino lunes", input: "si hoy es viernes, hoy, sino lunes", want: "2026-11-09"},
 }

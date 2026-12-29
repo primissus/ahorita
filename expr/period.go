@@ -243,8 +243,11 @@ func (ev *evaluator) evalRel(n Node, in Value) (Value, error) {
 	target := n.Args[0]
 	switch target.Op {
 	case "unit":
-		if target.Text == "businessday" {
+		switch target.Text {
+		case "businessday":
 			return ev.evalRelBusinessDay(n.Pos, in, delta)
+		case "weekend":
+			return ev.evalRelWeekend(n.Pos, in, delta)
 		}
 		return shiftedUnitSpan(n.Pos, in, target.Text, delta, ev.ctx.Cfg)
 
@@ -296,6 +299,33 @@ func (ev *evaluator) evalRelBusinessDay(pos int, in Value, delta int) (Value, er
 		return Value{}, err
 	}
 	return Value{Kind: KDate, T: res, Local: in.Local}, nil
+}
+
+// evalRelWeekend is the weekend that contains the input or comes next, moved by delta weeks.
+func (ev *evaluator) evalRelWeekend(pos int, in Value, delta int) (Value, error) {
+	d, err := inputDate(pos, in)
+	if err != nil {
+		return Value{}, err
+	}
+	isOff := func(t time.Time) bool { return isWeekendDay(t.Weekday(), ev.ctx.Cfg.Weekend) }
+	if len(ev.ctx.Cfg.Weekend) == 0 {
+		return Value{}, &Error{Pos: pos, Msg: "no weekend days are configured"}
+	}
+	start := d
+	for !isOff(start) {
+		start = addDays(start, 1)
+	}
+	for start.Equal(d) || start.Before(d) {
+		if prev := addDays(start, -1); !isOff(prev) || daysBetween(prev, d) > 6 {
+			break
+		}
+		start = addDays(start, -1)
+	}
+	end := start
+	for n := 0; n < 7 && isOff(end); n++ {
+		end = addDays(end, 1)
+	}
+	return Value{Kind: KSpan, T: addDays(start, 7*delta), End: addDays(end, 7*delta), Days: true, Local: in.Local}, nil
 }
 
 func parseMonthArgs(n Node) (m time.Month, day int, hasDay bool, dayPos int, year int, hasYear bool, err error) {
@@ -469,6 +499,79 @@ func (ev *evaluator) evalClosest(n Node, in Value) (Value, error) {
 	return Value{Kind: KDate, T: d.AddDate(0, 0, -bwd), Local: anchorVal.Local}, nil
 }
 
+// weekOneStart is the first day of week 1 of a period, by the configured rule. num is only for errors.
+func weekOneStart(pos, num int, pStart, pEnd time.Time, cfg Config) (time.Time, error) {
+	weekOne := cfg.WeekOne
+	if weekOne == "" {
+		weekOne = "iso"
+	}
+
+	switch weekOne {
+	case "days":
+		return pStart, nil
+	case "first-day":
+		return weekStart(pStart, cfg), nil
+	case "full":
+		ws := weekStart(pStart, cfg)
+		if ws.Before(pStart) {
+			ws = ws.AddDate(0, 0, 7)
+		}
+		if ws.AddDate(0, 0, 7).After(pEnd) {
+			return time.Time{}, &Error{Pos: pos, Msg: fmt.Sprintf("period contains no full week for week %d", num)}
+		}
+		return ws, nil
+	case "iso":
+		ws := weekStart(pStart, cfg)
+		wsEnd := ws.AddDate(0, 0, 7)
+		if pEnd.Before(wsEnd) {
+			wsEnd = pEnd
+		}
+		if daysBetween(pStart, wsEnd) >= 4 {
+			return ws, nil
+		} else {
+			ws = ws.AddDate(0, 0, 7)
+			wsEnd = ws.AddDate(0, 0, 7)
+			if pEnd.Before(wsEnd) {
+				wsEnd = pEnd
+			}
+			if !ws.Before(pEnd) || daysBetween(pStart, wsEnd) < 4 {
+				return time.Time{}, &Error{Pos: pos, Msg: fmt.Sprintf("period contains no ISO week for week %d", num)}
+			}
+			return ws, nil
+		}
+	default:
+		return time.Time{}, &Error{Pos: pos, Msg: fmt.Sprintf("unknown WeekOne rule %q", weekOne)}
+	}
+}
+
+// evalDateFact is the week number or day of the year of a date.
+func (ev *evaluator) evalDateFact(n Node, in Value) (Value, error) {
+	if len(n.Args) > 0 {
+		var err error
+		if in, err = ev.node(n.Args[0], in); err != nil {
+			return Value{}, err
+		}
+	}
+	d, err := inputDate(n.Pos, in)
+	if err != nil {
+		return Value{}, err
+	}
+	if n.Op == "dayofyear" {
+		return Value{Kind: KNumber, N: float64(d.YearDay())}, nil
+	}
+	// The last days of a year can be in week 1 of the next, and the first days in the last week before.
+	for year := d.Year() + 1; ; year-- {
+		jan1 := time.Date(year, time.January, 1, 0, 0, 0, 0, d.Location())
+		week1, err := weekOneStart(n.Pos, 1, jan1, jan1.AddDate(1, 0, 0), ev.ctx.Cfg)
+		if err != nil {
+			return Value{}, err
+		}
+		if !d.Before(week1) {
+			return Value{Kind: KNumber, N: float64(daysBetween(week1, d)/7 + 1)}, nil
+		}
+	}
+}
+
 func (ev *evaluator) evalWeek(n Node, in Value) (Value, error) {
 	num, err := strconv.Atoi(n.Text)
 	if err != nil || num < 1 {
@@ -499,48 +602,9 @@ func (ev *evaluator) evalWeek(n Node, in Value) (Value, error) {
 		return Value{}, &Error{Pos: n.Pos, Msg: fmt.Sprintf("week %d is out of range for empty period", num)}
 	}
 
-	cfg := ev.ctx.Cfg
-	weekOne := cfg.WeekOne
-	if weekOne == "" {
-		weekOne = "iso"
-	}
-
-	var week1Start time.Time
-	switch weekOne {
-	case "days":
-		week1Start = pStart
-	case "first-day":
-		week1Start = weekStart(pStart, cfg)
-	case "full":
-		ws := weekStart(pStart, cfg)
-		if ws.Before(pStart) {
-			ws = ws.AddDate(0, 0, 7)
-		}
-		if ws.AddDate(0, 0, 7).After(pEnd) {
-			return Value{}, &Error{Pos: n.Pos, Msg: fmt.Sprintf("period contains no full week for week %d", num)}
-		}
-		week1Start = ws
-	case "iso":
-		ws := weekStart(pStart, cfg)
-		wsEnd := ws.AddDate(0, 0, 7)
-		if pEnd.Before(wsEnd) {
-			wsEnd = pEnd
-		}
-		if daysBetween(pStart, wsEnd) >= 4 {
-			week1Start = ws
-		} else {
-			ws = ws.AddDate(0, 0, 7)
-			wsEnd = ws.AddDate(0, 0, 7)
-			if pEnd.Before(wsEnd) {
-				wsEnd = pEnd
-			}
-			if !ws.Before(pEnd) || daysBetween(pStart, wsEnd) < 4 {
-				return Value{}, &Error{Pos: n.Pos, Msg: fmt.Sprintf("period contains no ISO week for week %d", num)}
-			}
-			week1Start = ws
-		}
-	default:
-		return Value{}, &Error{Pos: n.Pos, Msg: fmt.Sprintf("unknown WeekOne rule %q", weekOne)}
+	week1Start, err := weekOneStart(n.Pos, num, pStart, pEnd, ev.ctx.Cfg)
+	if err != nil {
+		return Value{}, err
 	}
 
 	start := week1Start.AddDate(0, 0, 7*(num-1))
@@ -630,27 +694,30 @@ func boundAnchor(n Node, in Value, isEnd bool) (time.Time, error) {
 	}
 }
 
+// periodOf evaluates a period target. A bare unit is the one that contains the input.
+func (ev *evaluator) periodOf(n, target Node, in Value, isEnd bool) (Value, error) {
+	if target.Op != "unit" {
+		return ev.node(target, in)
+	}
+	anchor, err := boundAnchor(n, in, isEnd)
+	if err != nil {
+		return Value{}, err
+	}
+	start, end, dateUnit, err := unitBounds(target.Pos, anchor, target.Text, ev.ctx.Cfg)
+	if err != nil {
+		return Value{}, err
+	}
+	return Value{Kind: KSpan, T: start, End: end, Days: dateUnit, Local: in.Local}, nil
+}
+
 // evalNth finds a day by its position in a period: "last friday of november".
 func (ev *evaluator) evalNth(n Node, in Value) (Value, error) {
 	what, target := n.Args[0], n.Args[1]
 	last := n.Text == "last"
 
-	var period Value
-	if target.Op == "unit" {
-		anchor, err := boundAnchor(n, in, last)
-		if err != nil {
-			return Value{}, err
-		}
-		start, end, dateUnit, err := unitBounds(target.Pos, anchor, target.Text, ev.ctx.Cfg)
-		if err != nil {
-			return Value{}, err
-		}
-		period = Value{Kind: KSpan, T: start, End: end, Days: dateUnit, Local: in.Local}
-	} else {
-		var err error
-		if period, err = ev.node(target, in); err != nil {
-			return Value{}, err
-		}
+	period, err := ev.periodOf(n, target, in, last)
+	if err != nil {
+		return Value{}, err
 	}
 	if period.Kind != KSpan || !period.Days {
 		return Value{}, &Error{Pos: target.Pos, Msg: "expected a period of whole days, such as a month or a year"}
@@ -1070,6 +1137,25 @@ func (ev *evaluator) evalCountSpan(n Node, in Value) (Value, error) {
 	if err != nil {
 		return Value{}, err
 	}
+	return ev.countInSpan(n, span)
+}
+
+// evalCountIn is "days in february", and also "hours in 2 days".
+func (ev *evaluator) evalCountIn(n Node, in Value) (Value, error) {
+	period, err := ev.periodOf(n, n.Args[1], in, false)
+	if err != nil {
+		return Value{}, err
+	}
+	if period.Kind == KDate {
+		period = Value{Kind: KSpan, T: period.T, End: addDays(period.T, 1), Days: true, Local: period.Local}
+	}
+	if period.Kind != KSpan && (period.Kind != KDur || n.Args[0].Op == "weekday") {
+		return Value{}, &Error{Pos: n.Args[1].Pos, Msg: fmt.Sprintf("expected a period, got %s", kindName(period.Kind))}
+	}
+	return ev.countInSpan(n, period)
+}
+
+func (ev *evaluator) countInSpan(n Node, span Value) (Value, error) {
 	what := n.Args[0]
 	if what.Op != "weekday" {
 		return ev.evalTo(Node{Op: "to", Pos: n.Pos, Args: n.Args[:1]}, span, false)
@@ -1086,6 +1172,9 @@ func (ev *evaluator) evalCountSpan(n Node, in Value) (Value, error) {
 }
 
 func (ev *evaluator) evalCount(n Node, in Value, explicitInclusive bool) (Value, error) {
+	if n.Text == "in" {
+		return ev.evalCountIn(n, in)
+	}
 	if len(n.Args) < 3 {
 		return Value{}, &Error{Pos: n.Pos, Msg: "invalid count expression"}
 	}

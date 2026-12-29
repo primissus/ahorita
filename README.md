@@ -206,6 +206,10 @@ A bare number added to or subtracted from a single-unit duration inherits that u
 ```
 yesterday                → today - 1d (a date)
 2d ago                   → now - 2d (keeps the time)
+two days ago             → number words up to twelve (an hour ago, in two weeks)
+day after tomorrow
+tomorrow noon            → also midnight, 00:00 of that day
+quarter past 1pm         → 13:15 (also half past 1pm, 15 to 1pm; am or pm is required)
 last week                → the previous Monday–Sunday (a span)
 today - 1w, monday       → snap to that week's Monday
 past monday
@@ -224,6 +228,7 @@ on aug 20th              → this year
 on sept, past year
 last friday of november  → position in a period: first, 2nd, …, last
 last business day of month
+next weekend             → also this, last
 3 days after 2026-12-25  → 2026-12-28 (also before, from now)
 last 7 days              → a rolling window that includes today (last week is the calendar week)
 ```
@@ -242,6 +247,9 @@ how many <unit> between <a> and <b>  → the distance: 4 days from the 16th to t
 days to 2027-01-01       → shorthand count from today/now
 days to 2027
 days since 2026-01-01    → 317 days
+days in february         → 28 days
+week number of 2026-12-25  → 52
+day of year 2026-11-14   → 318
 days from 2026-11-16 to 2026-11-20   → counts both ends: 5 days
 ```
 
@@ -325,6 +333,11 @@ ahora - 1d
 ayer
 mañana
 hace 2 días
+hace una semana
+pasado mañana            → también antier, anteayer
+mañana al mediodía
+cuarto para la 1pm       → 12:45 (1 y cuarto pm, 1 y media pm)
+este fin de semana       → sábado y domingo ("fin de semana" solo es el fin de la semana)
 la semana pasada
 próximo mes
 en 3 meses
@@ -333,6 +346,7 @@ fin del día
 3 días después de 2026-12-25
 últimos 7 días
 cada lunes y miércoles hasta 2026-11-23
+días en febrero
 si hoy es viernes, hoy, sino lunes
 ```
 
@@ -342,7 +356,11 @@ si hoy es viernes, hoy, sino lunes
 - Diff two dates into a range
 - Multiply durations (days, hours)
 - Unit conversion (e.g. `90m` → `1h 30m`, `180s in hours` → `0.05 hours`, `1y in halfs` → `2 halves`)
-- Shorthand unit counts (`days to 2027-01-01`, `days from … to …`)
+- Shorthand unit counts (`days to 2027-01-01`, `days since …`, `days from … to …`, `days in february`)
+- Positions, offsets and rolling windows (`last friday of november`, `3 days after …`, `last 7 days`)
+- Week number and day of year
+- Rounding a time to a step (`round to 15m`)
+- ISO 8601 durations and weeks (`P1DT2H`, `2026-W46`)
 - Boundary acronyms (`EoD`, `SoD`, `EoM`, `SoM`, `EoY`) and `of`-less shorthands (`end day`, `end minute`)
 - Conditional `if`/`else` expressions and persisted expression aliases (`name = expr`)
 - JSON and YAML output (`--json`, `--yaml`, `-f json`, `-f yaml`)

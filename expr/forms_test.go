@@ -553,3 +553,161 @@ func TestISOInput(t *testing.T) {
 		{in: "0000-W01", wantErr: invalid},
 	})
 }
+
+func TestTimeWords(t *testing.T) {
+	runForms(t, []formCase{
+		{in: "noon", want: "12:00"},
+		{in: "midnight", want: "00:00"},
+		{in: "tomorrow at noon", want: "2026-11-15T12:00:00-06:00"},
+		{in: "tomorrow midnight", want: "2026-11-15T00:00:00-06:00"},
+		{in: "every monday noon, next 1", want: "2026-11-16T12:00:00-06:00"},
+		{in: "9am to noon, in hours", want: "3 hours"},
+		{in: "6pm to midnight, in hours", want: "6 hours"},
+		{in: "mediodía", want: "12:00"},
+		{in: "medianoche", want: "00:00"},
+		{in: "mañana al mediodía", want: "2026-11-15T12:00:00-06:00"},
+		{in: "mañana a medianoche", want: "2026-11-15T00:00:00-06:00"},
+		// After a clock, "al" is the "to" of a range.
+		{in: "de 9am al mediodía, en horas", want: "3 hours"},
+		{in: "de 9am a medianoche, en horas", want: "15 hours"},
+
+		{in: "an hour ago", want: "2026-11-14T13:30:00-06:00"},
+		{in: "two days ago", want: "2026-11-12T14:30:00-06:00"},
+		{in: "in two weeks", want: "2026-11-28T14:30:00-06:00"},
+		{in: "a week from now", want: "2026-11-21T14:30:00-06:00"},
+		{in: "one second ago", want: "2026-11-14T14:29:59-06:00"},
+		{in: "two business days from today", want: "2026-11-18"},
+		{in: "last three days", want: "2026-11-12 → 2026-11-14"},
+		{in: "hace una semana", want: "2026-11-07T14:30:00-06:00"},
+		{in: "en dos días", want: "2026-11-16T14:30:00-06:00"},
+		{in: "dentro de una hora", want: "2026-11-14T15:30:00-06:00"},
+		{in: "dos días hábiles después de hoy", want: "2026-11-18"},
+		// After a value, "a" is the Spanish "to".
+		{in: "2h a min", want: "120 minutes"},
+		{in: "2h a minutos", want: "120 minutes"},
+		{in: "two", wantErr: "unknown timezone or word"},
+
+		{in: "day after tomorrow", want: "2026-11-16"},
+		{in: "the day before yesterday", want: "2026-11-12"},
+		{in: "pasado mañana", want: "2026-11-16"},
+		{in: "antier", want: "2026-11-12"},
+		{in: "anteayer", want: "2026-11-12"},
+		{in: "antes de ayer", want: "2026-11-12"},
+		{in: "pasado mañana 9am", want: "2026-11-16T09:00:00-06:00"},
+		{in: "hoy - antier", want: "2d"},
+		{in: "de hoy a pasado mañana", want: "2026-11-14 → 2026-11-16"},
+		{in: "1 day after tomorrow", want: "2026-11-16"},
+		{in: "2 days after tomorrow", want: "2026-11-17"},
+		{in: "lunes pasado", want: "2026-11-09"},
+	})
+}
+
+func TestWeekendWord(t *testing.T) {
+	const thisOne, nextOne, lastOne = "2026-11-14 → 2026-11-15", "2026-11-21 → 2026-11-22", "2026-11-07 → 2026-11-08"
+	friSat := func(c *Config) { c.Weekend = []time.Weekday{time.Friday, time.Saturday} }
+	runForms(t, []formCase{
+		// The reference day is a Saturday.
+		{in: "this weekend", want: thisOne},
+		{in: "next weekend", want: nextOne},
+		{in: "last weekend", want: lastOne},
+		{in: "este fin de semana", want: thisOne},
+		{in: "este fin de semana", strict: true, want: thisOne},
+		{in: "el próximo fin de semana", want: nextOne},
+		{in: "fin de semana que viene", want: nextOne},
+		{in: "fin de semana pasado", want: lastOne},
+		{in: "this weekend", now: "2026-11-15T10:00", want: thisOne},
+		{in: "this weekend", now: "2026-11-11T10:00", want: thisOne},
+		{in: "next weekend", now: "2026-11-11T10:00", want: nextOne},
+		{in: "last weekend", now: "2026-11-11T10:00", want: lastOne},
+		{in: "this weekend", cfg: friSat, want: "2026-11-13 → 2026-11-14"},
+		{in: "this weekend", cfg: func(c *Config) { c.Weekend = nil }, wantErr: "no weekend days are configured"},
+		{in: "end of this weekend", want: "2026-11-15T23:59:59-06:00"},
+		// On its own it still means "end of week", which strict mode rejects.
+		{in: "fin de semana", want: "2026-11-15T23:59:59-06:00"},
+		{in: "fin de semana", strict: true, wantErr: "ambiguous word"},
+		{in: "fin de la semana pasada", want: "2026-11-08T23:59:59-06:00"},
+	})
+}
+
+func TestSpokenClock(t *testing.T) {
+	const needsHour = "needs a whole hour with am or pm"
+	runForms(t, []formCase{
+		{in: "15 to 1pm", want: "12:45"},
+		{in: "15 to 1 pm", want: "12:45"},
+		{in: "quarter to 1pm", want: "12:45"},
+		{in: "a quarter to 1pm", want: "12:45"},
+		{in: "15 a la 1pm", want: "12:45"},
+		{in: "cuarto para la 1pm", want: "12:45"},
+		{in: "10 para las 3pm", want: "14:50"},
+		{in: "quarter past 1pm", want: "13:15"},
+		{in: "10 past 1pm", want: "13:10"},
+		{in: "1 y cuarto pm", want: "13:15"},
+		{in: "half past 1pm", want: "13:30"},
+		{in: "1 y media pm", want: "13:30"},
+		{in: "a la 1 y media de la tarde", want: "13:30"},
+		{in: "quarter to 12am", want: "23:45"},
+		{in: "tomorrow quarter past 9am", want: "2026-11-15T09:15:00-06:00"},
+		{in: "mañana a las 9 y media am", want: "2026-11-15T09:30:00-06:00"},
+		{in: "every monday half past 9am, next 1", want: "2026-11-16T09:30:00-06:00"},
+		{in: "9am to quarter past 5pm, in minutes", want: "495 minutes"},
+		{in: "quarter to 1", wantErr: needsHour},
+		{in: "15 to 1", wantErr: needsHour},
+		{in: "half past 13", wantErr: needsHour},
+		{in: "quarter to 1:30pm", wantErr: needsHour},
+		{in: "cuarto para la 1", wantErr: needsHour},
+		{in: "1 y media", wantErr: needsHour},
+		// "10 to 1pm" could also be a range that starts at 10.
+		{in: "10 to 1pm", want: "12:50"},
+		{in: "10 to 1pm", strict: true, wantErr: "ambiguous word"},
+		{in: "15 to 1pm", strict: true, want: "12:45"},
+		{in: "quarter to 1pm", strict: true, want: "12:45"},
+		// Not spoken clocks.
+		{in: "15:00 a 5pm", want: "2026-11-14T15:00:00-06:00 → 2026-11-14T17:00:00-06:00"},
+		{in: "nov 15 a las 5pm", want: "2026-11-15T17:00:00-06:00"},
+		{in: "from 10 to 1pm", wantErr: "expected a date or time, got a number"},
+		{in: "last quarter", want: "2026-07-01 → 2026-09-30"},
+		{in: "cuarto lunes de noviembre", want: "2026-11-23"},
+	})
+}
+
+func TestDateFacts(t *testing.T) {
+	runForms(t, []formCase{
+		{in: "week number of 2026-12-25", want: "52"},
+		{in: "week number 2026-12-25", want: "52"},
+		{in: "week number", want: "46"},
+		{in: "2026-12-25, week number", want: "52"},
+		// ISO: 2027-01-01 is in week 53 of 2026, and 2024-12-30 in week 1 of 2025.
+		{in: "week number of 2027-01-01", want: "53"},
+		{in: "week number of 2024-12-30", want: "1"},
+		{in: "week number of 2026-01-07", cfg: func(c *Config) { c.WeekOne = "days" }, want: "1"},
+		{in: "week number of 2026-01-08", cfg: func(c *Config) { c.WeekOne = "days" }, want: "2"},
+		// The first full week of 2026 starts on Monday 2026-01-05.
+		{in: "week number of 2026-01-05", cfg: func(c *Config) { c.WeekOne = "full" }, want: "1"},
+		{in: "if week number == 46, 1, else 2", want: "1"},
+		{in: "número de semana de 2026-12-25", want: "52"},
+		{in: "semana del año de 2026-12-25", want: "52"},
+
+		{in: "day of year 2026-11-14", want: "318"},
+		{in: "day of the year", want: "318"},
+		{in: "day of year of 2028-12-31", want: "366"},
+		{in: "día del año 2026-11-14", want: "318"},
+		{in: "last day of year", want: "2026-12-31"},
+		{in: "100th day of year", want: "2026-04-10"},
+		{in: "primer día del año", want: "2026-01-01"},
+
+		{in: "days in february", want: "28 days"},
+		{in: "days in february 2028", want: "29 days"},
+		{in: "días en febrero", want: "28 days"},
+		{in: "days in 2026", want: "365 days"},
+		{in: "days in month", want: "30 days"},
+		{in: "december, days in month", want: "31 days"},
+		// 23 weekdays minus Christmas.
+		{in: "business days in december", want: "22 business days"},
+		{in: "how many mondays in december", want: "4"},
+		{in: "hours in 2 days", want: "48 hours"},
+		{in: "hours in today", want: "24 hours"},
+		{in: "hours in 2026-03-08", tz: "America/New_York", want: "23 hours"},
+		{in: "days in now", wantErr: "expected a period, got a date-time"},
+		{in: "monday in tokyo", want: "2026-11-09"},
+	})
+}

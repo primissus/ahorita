@@ -25,7 +25,7 @@ Known domain traps and v1 gotchas caught during design and acceptance testing:
 - **Fix:** the lexer keeps the original case; never lowercase a quantity's unit. Words are matched case-insensitively, single letters are not.
 
 ## Words with two meanings
-- **Happens when:** `ago` (English "ago" / Spanish abbreviation of agosto), `mar` (March / martes), `second`/`segundo` (unit / ordinal), `mañana` (tomorrow / morning), `in` (offset / period / place), `to` (convert zone / convert unit / range end).
+- **Happens when:** `ago` (English "ago" / Spanish abbreviation of agosto), `mar` (March / martes), `second`/`segundo` (unit / ordinal), `a` (English "one" / Spanish "to"), `cuarto` (4th / quarter of an hour), `mañana` (tomorrow / morning), `in` (offset / period / place), `to` (convert zone / convert unit / range end).
 - **Fix:** each is resolved by position in the normalizer or parser, and each tie-break rule needs its own test. Under `--strict` an unresolved tie is an error.
 
 ## Shell characters

@@ -188,6 +188,12 @@
 - **Rejected:** Windows that leave today out.
 - **Status:** current
 
+### 2026-12-29 · Audit 3.7 Spoken words
+- **Decision:** `noon` is 12:00 and `midnight` is 00:00 of the day it goes with. `this weekend` is the weekend that contains today or comes next; `next` and `last` move it a week. Bare `fin de semana` keeps meaning "end of week" with its strict-mode tie. Number words (one to twelve, `a`, `una`) count only before a unit. Spoken clocks (`quarter to 1pm`, `1 y media pm`) need a whole hour with am or pm. With 1 to 12 minutes, `10 to 1pm` can also be a range, so `--strict` rejects it.
+- **Why:** Each word gets one meaning that doesn't depend on the time of day; without am or pm a spoken clock is a guess between two times.
+- **Rejected:** Guessing am or pm; `midnight` as the end of the day.
+- **Status:** current
+
 ### 2026-12-29 · Audit 3.9 Fractional days, rounding and ISO input
 - **Decision:** A fraction of a day or week is whole calendar days plus a fixed remainder (`1.5 days` = `1d 12h`, `1d / 2` = `12h`). Months and business days must stay whole. `round|floor|ceil to <step>` moves a time to a multiple of the step, counted from local midnight, up to one day; half rounds up. ISO 8601 durations (`P1DT2H`) and weeks (`2026-W46`, `2026-W46-6`) are accepted; an ISO week is always Monday to Sunday, whatever `week_start` says.
 - **Why:** Half a day has one useful reading, half a month doesn't. ISO forms come from other tools and must keep their ISO meaning.
