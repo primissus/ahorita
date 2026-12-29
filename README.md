@@ -188,8 +188,11 @@ date1 - date2            → a length that remembers both ends
 -4 * 50m                 → -3h 20m (at the start of a later stage, - subtracts instead)
 5 days + 1               → 6d (the number inherits days)
 6 days / 2               → 3d
+8h / 30m                 → 16 (how many times it fits)
+1.5 days                 → 1d 12h
 from monday to friday, in weeks, + 0.6, fixed 2  → 1.31 weeks
 5 / 2, round             → 3 (also ceil, floor, abs)
+2026-11-14 14:38, round to 15m  → 2026-11-14T14:45:00-06:00 (also floor, ceil)
 1 / 8, fix 3             → 0.125
 ```
 
@@ -197,7 +200,7 @@ from monday to friday, in weeks, + 0.6, fixed 2  → 1.31 weeks
 
 Dates run from year 1 to year 9999; a result outside that range is an error. The difference between two date-times is whole calendar days first, then the hours that really passed, so 9:00 to 9:00 two days later is `2d` even across a daylight saving change (`in hours` gives the real `47 hours`).
 
-A bare number added to or subtracted from a single-unit duration inherits that unit. Mixed durations require an explicit unit. Calendar days, months, and business days cannot have fractional components; division must yield whole components. `fix` / `fixed` controls displayed decimal places (0–15). Math functions accept numbers, either as pipeline stages or as calls such as `round(5 / 2)`.
+A bare number added to or subtracted from a single-unit duration inherits that unit. Mixed durations require an explicit unit. A fraction of a day becomes hours: `1.5 days` is `1d 12h` and `1d / 2` is `12h`. Months and business days must stay whole (`1.5 years` is `1y 6M`, `1.5 months` is an error). A duration divided by a duration is a plain number; months only divide by months or years. `round`, `floor` and `ceil` `to <step>` move a time to a multiple of the step counted from midnight. `fix` / `fixed` controls displayed decimal places (0–15). Math functions accept numbers, either as pipeline stages or as calls such as `round(5 / 2)`.
 
 **Relative / natural language**
 ```
@@ -216,6 +219,7 @@ in 3 months
 in Q3
 2nd week, H2
 week 2
+2026-W46                 → an ISO week, 2026-11-09 → 2026-11-15 (2026-W46-6 is its Saturday)
 on aug 20th              → this year
 on sept, past year
 last friday of november  → position in a period: first, 2nd, …, last
@@ -228,6 +232,7 @@ last 7 days              → a rolling window that includes today (last week is 
 ```
 2h
 90m                      → 1h 30m
+P1DT2H                   → 1d 2h (ISO 8601 durations)
 180s in hours            → 0.05 hours (direct conversion; also millis, halfs, quarters)
 yesterday 2pm - now, in hours
 during 2 days

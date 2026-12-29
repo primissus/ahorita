@@ -197,6 +197,19 @@ func TestCases(t *testing.T) {
 		{id: "138", input: "every monday until 2026-12-07", want: "2026-11-16\n2026-11-23\n2026-11-30\n2026-12-07"},
 		{id: "139", input: "every 2 weeks starting 2026-12-01, next 2", want: "2026-12-01\n2026-12-15"},
 		{id: "140", input: "cada lunes empezando 2026-12-01 hasta 2026-12-14", want: "2026-12-07\n2026-12-14"},
+		{id: "141", input: "8h / 30m", want: "16"},
+		{id: "142", input: "1y / 1M", want: "12"},
+		{id: "143", input: "1M / 2h", wantErr: "a month has no fixed length"},
+		{id: "144", input: "1.5 days", want: "1d 12h"},
+		{id: "145", input: "1d / 2", want: "12h"},
+		{id: "146", input: "1.5 years", want: "1y 6M"},
+		{id: "147", input: "1.5 months", wantErr: "fractional values aren't supported for months"},
+		{id: "148", input: "2026-11-14 14:38, round to 15m", want: "2026-11-14T14:45:00-06:00"},
+		{id: "149", input: "2026-11-14 14:38, floor to 15m", want: "2026-11-14T14:30:00-06:00"},
+		{id: "150", input: "2026-11-14 14:38, ceil to 1h", want: "2026-11-14T15:00:00-06:00"},
+		{id: "151", input: "P1DT2H", want: "1d 2h"},
+		{id: "152", input: "2026-W46", want: "2026-11-09 → 2026-11-15"},
+		{id: "153", input: "2026-W46-6", want: "2026-11-14"},
 	}
 
 	for _, tc := range cases {

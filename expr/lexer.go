@@ -10,6 +10,9 @@ import (
 var (
 	reDateTime  = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?(?:Z|[+-][0-9]{2}:?[0-9]{2})?`)
 	reDate      = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}`)
+	reISOWeek   = regexp.MustCompile(`^[0-9]{4}-W[0-9]{2}(?:-[0-9]+)?`)
+	reISODur    = regexp.MustCompile(`^P(?:[0-9.]+[YMWD])*(?:T(?:[0-9.]+[HMS])+)?`)
+	reISOPart   = regexp.MustCompile(`T|([0-9]+(?:\.[0-9]+)?)([YMWDHS])`)
 	reSlashDate = regexp.MustCompile(`^[0-9]{1,2}/[0-9]{1,2}/(?:[0-9]{4}|[0-9]{2})`)
 	reClock     = regexp.MustCompile(`^[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?`)
 	reNumber    = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?`)
@@ -35,6 +38,11 @@ func Lex(input string) []Token {
 				continue
 			}
 			if m := reDate.FindString(rest); m != "" && !digitAt(rest, len(m)) {
+				toks = append(toks, Token{Kind: Date, Text: m, Pos: i})
+				i += len(m)
+				continue
+			}
+			if m := reISOWeek.FindString(rest); m != "" && !wordAt(rest, len(m)) {
 				toks = append(toks, Token{Kind: Date, Text: m, Pos: i})
 				i += len(m)
 				continue
@@ -75,6 +83,12 @@ func Lex(input string) []Token {
 				})
 			}
 			i = j
+			continue
+		}
+
+		if parts, size := lexISODuration(input[i:], i); size > 0 {
+			toks = append(toks, parts...)
+			i += size
 			continue
 		}
 
@@ -138,6 +152,36 @@ func Lex(input string) []Token {
 
 	toks = append(toks, Token{Kind: EOF, Pos: len(input)})
 	return toks
+}
+
+// lexISODuration reads an ISO 8601 duration such as "P1DT2H" as the quantities "1d" and "2h".
+func lexISODuration(rest string, pos int) ([]Token, int) {
+	m := reISODur.FindString(rest)
+	if wordAt(rest, len(m)) {
+		return nil, 0
+	}
+	var toks []Token
+	inTime := false
+	for _, part := range reISOPart.FindAllStringSubmatchIndex(m, -1) {
+		if part[2] < 0 { // the "T" before the clock units
+			inTime = true
+			continue
+		}
+		unit := m[part[4]:part[5]]
+		if unit != "M" || inTime { // "M" is months before the "T" and minutes after it
+			unit = strings.ToLower(unit)
+		}
+		toks = append(toks, Token{Kind: Quantity, Text: m[part[0]:part[1]], Pos: pos + part[0], Num: m[part[2]:part[3]], Unit: unit})
+	}
+	if len(toks) == 0 {
+		return nil, 0
+	}
+	return toks, len(m)
+}
+
+func wordAt(s string, idx int) bool {
+	r, _ := utf8.DecodeRuneInString(s[idx:])
+	return idx < len(s) && (unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_')
 }
 
 func matchTwoCharOp(rest string) (string, bool) {

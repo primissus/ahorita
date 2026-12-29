@@ -14,6 +14,7 @@ Grammar of ahorita expressions (canonical English keys after Lex + Normalize):
 	stage        = stage-body [ "inclusive" ] ;
 	stage-body   = to-stage
 	             | "explain"
+	             | ( "round" | "floor" | "ceil" ) "to" dur
 	             | "next" Number            (* take N occurrences *)
 	             | "@" zone
 	             | "in" zone                (* only when not dur / period / year / rel *)
@@ -81,6 +82,7 @@ AST Node Op table (contract with the evaluator):
 	Op            | Text                    | Args
 	--------------+-------------------------+--------------------------------------------
 	date          | as typed (2026-06-02)   | -
+	isoweek       | as typed (2026-W46-6)   | -
 	datetime      | as typed                | -
 	clock         | 24h HH:MM or HH:MM:SS   | -
 	slash         | as typed                | -
@@ -118,6 +120,7 @@ AST Node Op table (contract with the evaluator):
 	cron          | 5 cron fields           | -
 	take          | count                   | -
 	explain       | -                       | -
+	roundto       | round | floor | ceil    | dur
 	span          | -                       | from, to
 	count         | "" | from | since       | unit | weekday, from, to ("from" counts both ends,
 	              |                         | the others are distances)
@@ -454,6 +457,17 @@ func (p *parser) parseStageBody() (Node, error) {
 		switch tok.Key {
 		case "round", "ceil", "floor", "abs":
 			p.next()
+			if to := p.cur(); tok.Key != "abs" && to.Kind == Word && to.Key == "to" {
+				p.next()
+				if p.startsDur() {
+					step, err := p.parseDur()
+					if err != nil {
+						return Node{}, err
+					}
+					return Node{Op: "roundto", Pos: tok.Pos, Text: tok.Key, Args: []Node{step}}, nil
+				}
+				p.pos-- // "round" and then "to hours"
+			}
 			if p.cur().Kind == Op && p.cur().Text == "(" {
 				arg, err := p.parsePrimary(false)
 				if err != nil {
@@ -743,6 +757,9 @@ func (p *parser) parsePrimary(afterMul bool) (Node, error) {
 	switch tok.Kind {
 	case Date:
 		p.next()
+		if strings.Contains(tok.Text, "W") {
+			return Node{Op: "isoweek", Pos: tok.Pos, Text: tok.Text}, nil
+		}
 		return Node{Op: "date", Pos: tok.Pos, Text: tok.Text}, nil
 	case DateTime:
 		p.next()
@@ -1814,7 +1831,7 @@ func canTakeOf(op string) bool {
 
 func canTakeClock(op string) bool {
 	switch op {
-	case "date", "slash", "today", "yesterday", "tomorrow",
+	case "date", "isoweek", "slash", "today", "yesterday", "tomorrow",
 		"rel", "orsame", "weekday", "month", "period", "week", "of", "closest", "bound",
 		"alias", "if", "nth", "offset",
 		"+", "-":

@@ -436,3 +436,120 @@ func TestRecurrenceICS(t *testing.T) {
 		t.Errorf("DaysFromICS = %d days (%v), want 4", len(days), err)
 	}
 }
+
+func TestDurationRatio(t *testing.T) {
+	const month, biz = "a month has no fixed length", "a business day has no fixed length"
+	runForms(t, []formCase{
+		{in: "8h / 30m", want: "16"},
+		{in: "1d / 2h", want: "12"},
+		{in: "1 week / 1 day", want: "7"},
+		{in: "-8h / 30m", want: "-16"},
+		{in: "8h / 2 / 30m", want: "8"},
+		{in: "1y / 1M", want: "12"},
+		{in: "10 business days / 2 business days", want: "5"},
+		{in: "(540m in minutes) / 30m", want: "18"},
+		{in: "(8h in hours) / (30m in minutes)", want: "16"},
+		{in: "(2026-12-24 - 2026-11-14) / 1w, fix 2", want: "5.71"},
+		// The two days around the change have 47 hours, but are still two days.
+		{in: "(2026-03-09 9:00 - 2026-03-07 9:00) / 1h", tz: "America/New_York", want: "47"},
+		{in: "(2026-03-07 9:00 - 2026-03-09 9:00) / 1h", tz: "America/New_York", want: "-47"},
+		{in: "(2026-03-09 9:00 - 2026-03-07 9:00) / 1d", tz: "America/New_York", want: "2"},
+		{in: "1y / 1d", wantErr: month},
+		{in: "1d / 1M", wantErr: month},
+		{in: "1M 1d / 1M", wantErr: month},
+		{in: "1M / 2h", wantErr: month},
+		{in: "10 business days / 2d", wantErr: biz},
+		{in: "2d / 1 business day", wantErr: biz},
+		{in: "8h / 0m", wantErr: "division by zero"},
+		{in: "10 / 2h", wantErr: "cannot divide a number by a duration"},
+		{in: "today / 2h", wantErr: "cannot divide a date by a duration"},
+		{in: "2h / today", wantErr: "divisor must be a number or a duration"},
+	})
+}
+
+func TestFractionalDays(t *testing.T) {
+	const noFraction = "fractional values aren't supported"
+	runForms(t, []formCase{
+		{in: "1.5 days", want: "1d 12h"},
+		{in: "-1.5 days", want: "-1d 12h"},
+		{in: "1d / 2", want: "12h"},
+		{in: "1d / 3", want: "8h"},
+		{in: "5d / 2", want: "2d 12h"},
+		{in: "1d * 1.5", want: "1d 12h"},
+		{in: "1.5 weeks", want: "10d 12h"},
+		{in: "5 days + 0.5", want: "5d 12h"},
+		{in: "1.5 days in hours", want: "36 hours"},
+		{in: "2026-11-14 + 1.5 days", want: "2026-11-15T12:00:00-06:00"},
+		// One calendar day across the DST change, then 12 real hours.
+		{in: "2026-03-07 18:00 + 1.5 days", tz: "America/New_York", want: "2026-03-09T06:00:00-04:00"},
+		// 49 * (1.0 / 49) isn't exactly 1 in floating point.
+		{in: "49d / 49", want: "1d"},
+		{in: "49M / 49", want: "1M"},
+		{in: "1.5 years", want: "1y 6M"},
+		{in: "6M / 2", want: "3M"},
+		{in: "1.5 months", wantErr: noFraction},
+		{in: "0.5 quarters", wantErr: noFraction},
+		{in: "1.5 business days", wantErr: noFraction},
+		{in: "3M / 2", wantErr: "can't be fractional"},
+		{in: "3 business days / 2", wantErr: "can't be fractional"},
+	})
+}
+
+func TestRoundToStep(t *testing.T) {
+	const ny = "America/New_York"
+	runForms(t, []formCase{
+		{in: "2026-11-14 14:38, round to 15m", want: "2026-11-14T14:45:00-06:00"},
+		{in: "2026-11-14 14:37, round to 15m", want: "2026-11-14T14:30:00-06:00"},
+		{in: "2026-11-14 14:37:30, round to 15m", want: "2026-11-14T14:45:00-06:00"},
+		{in: "2026-11-14 14:38, floor to 15m", want: "2026-11-14T14:30:00-06:00"},
+		{in: "2026-11-14 14:38, ceil to 1h", want: "2026-11-14T15:00:00-06:00"},
+		{in: "2026-11-14 14:30, ceil to 30m", want: "2026-11-14T14:30:00-06:00"},
+		{in: "2026-11-14 23:55, round to 15m", want: "2026-11-15T00:00:00-06:00"},
+		{in: "now, floor to 1 day", want: "2026-11-14T00:00:00-06:00"},
+		{in: "14:38, round to 15m", want: "14:45"},
+		{in: "23:55, round to 15m", want: "00:00"},
+		{in: "2026-11-14 14:38, redondear a 15m", want: "2026-11-14T14:45:00-06:00"},
+		// 02:00 doesn't exist on 2026-03-08 in New York: the clock goes from 01:59 to 03:00.
+		{in: "2026-03-08 01:58, round to 15m", tz: ny, want: "2026-03-08T03:00:00-04:00"},
+		{in: "2026-03-08 03:10, floor to 2h", tz: ny, want: "2026-03-08T03:00:00-04:00"},
+		{in: "2026-03-08 14:20, floor to 6h", tz: ny, want: "2026-03-08T12:00:00-04:00"},
+		{in: "2026-03-08 14:20, floor to 1 day", tz: ny, want: "2026-03-08T00:00:00-05:00"},
+		// The second 01:38 of 2026-11-01 stays in the second hour.
+		{in: "(2026-11-01 06:38 @ UTC, to America/New_York), round to 15m", tz: ny, want: "2026-11-01T01:45:00-05:00"},
+		{in: "5 / 2, round", want: "3"},
+		{in: "5.6h in hours, round to hours", want: "6 hours"},
+		{in: "today, round to 15m", wantErr: "only a time can be rounded to a step"},
+		{in: "now, round to 0m", wantErr: "the step must be between zero and one day"},
+		{in: "now, round to 2 days", wantErr: "the step must be between zero and one day"},
+		{in: "now, round to 1 month", wantErr: "the step must be between zero and one day"},
+	})
+}
+
+func TestISOInput(t *testing.T) {
+	const invalid = "invalid ISO week"
+	runForms(t, []formCase{
+		{in: "P1DT2H", want: "1d 2h"},
+		{in: "P1Y2M10DT2H30M", want: "1y 2M 10d 2h 30m"},
+		{in: "PT15M", want: "15m"},
+		{in: "P1M", want: "1M"},
+		{in: "P2W", want: "14d"},
+		{in: "now + PT90M", want: "2026-11-14T16:00:00-06:00"},
+		{in: "now, -P1D", want: "2026-11-13T14:30:00-06:00"},
+		// "PT" is still Pacific Time.
+		{in: "now to PT", want: "2026-11-14T12:30:00-08:00 America/Los_Angeles"},
+		{in: "P1", wantErr: "unknown timezone"},
+		{in: "P1DT", wantErr: "unknown timezone"},
+
+		{in: "2026-W46", want: "2026-11-09 → 2026-11-15"},
+		{in: "2026-W46", cfg: func(c *Config) { c.WeekStart = time.Sunday }, want: "2026-11-09 → 2026-11-15"},
+		{in: "2026-W46-6", want: "2026-11-14"},
+		{in: "2026-W46-6 9am", want: "2026-11-14T09:00:00-06:00"},
+		{in: "2026-W01", want: "2025-12-29 → 2026-01-04"},
+		{in: "2026-W53", want: "2026-12-28 → 2027-01-03"},
+		{in: "2020-W53-5", want: "2021-01-01"},
+		{in: "2027-W53", wantErr: invalid},
+		{in: "2026-W00", wantErr: invalid},
+		{in: "2026-W46-8", wantErr: invalid},
+		{in: "0000-W01", wantErr: invalid},
+	})
+}

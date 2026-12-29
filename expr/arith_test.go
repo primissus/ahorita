@@ -53,8 +53,10 @@ func TestArith(t *testing.T) {
 		{name: "span shifted backward by duration", input: "2026 - 1d", want: "2025-12-31 → 2026-12-30"},
 		{name: "today plus today error", input: "today + today", wantErr: "cannot add"},
 		{name: "today mul 2 error", input: "today * 2", wantErr: "cannot multiply"},
-		{name: "2M mul 1.5 error", input: "2M * 1.5", wantErr: "fractional"},
-		{name: "fractional day error", input: "1.5d", wantErr: "fractional"},
+		{name: "2M mul 1.5 is whole months", input: "2M * 1.5", want: "3M"},
+		{name: "3M mul 1.5 error", input: "3M * 1.5", wantErr: "can't be fractional"},
+		{name: "fractional day", input: "1.5d", want: "1d 12h"},
+		{name: "fractional month error", input: "1.5 months", wantErr: "fractional values aren't supported for months"},
 		{name: "add business days", input: "2026-11-13 + 3 business days", want: "2026-11-19"},
 		{name: "business day duration value", input: "3 business days", want: "3 business days"},
 		{name: "business day combine error", input: "2d 1 business day", wantErr: "business days can't be combined with other units"},
@@ -133,7 +135,7 @@ func TestScalarArithmeticAndMathStages(t *testing.T) {
 			}
 		})
 	}
-	for _, input := range []string{"5 / 0", "1d 2h + 1", "5d / 2", "1, fix 16"} {
+	for _, input := range []string{"5 / 0", "1d 2h + 1", "5M / 2", "1, fix 16"} {
 		t.Run(input, func(t *testing.T) {
 			if _, err := Eval(input, ctx); err == nil {
 				t.Fatal("expected error")

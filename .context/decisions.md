@@ -188,6 +188,12 @@
 - **Rejected:** Windows that leave today out.
 - **Status:** current
 
+### 2026-12-29 · Audit 3.9 Fractional days, rounding and ISO input
+- **Decision:** A fraction of a day or week is whole calendar days plus a fixed remainder (`1.5 days` = `1d 12h`, `1d / 2` = `12h`). Months and business days must stay whole. `round|floor|ceil to <step>` moves a time to a multiple of the step, counted from local midnight, up to one day; half rounds up. ISO 8601 durations (`P1DT2H`) and weeks (`2026-W46`, `2026-W46-6`) are accepted; an ISO week is always Monday to Sunday, whatever `week_start` says.
+- **Why:** Half a day has one useful reading, half a month doesn't. ISO forms come from other tools and must keep their ISO meaning.
+- **Rejected:** Average month lengths; rounding months or spans.
+- **Status:** current
+
 ## Timezones
 
 ### 2026-11-15 · 4.1 Turning a place name into a timezone

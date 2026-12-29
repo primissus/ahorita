@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -46,30 +45,55 @@ func evalDurPart(part Node) (Duration, error) {
 		}
 		return Duration{Nanos: time.Duration(math.Round(f * unit))}, nil
 	case "day", "week", "month", "quarter", "half", "year", "businessday":
-		count, err := strconv.Atoi(part.Text)
-		if err != nil {
-			name := printUnitSingular(part.Op)
-			if strings.ContainsRune(part.Text, '.') {
-				return Duration{}, &Error{Pos: part.Pos, Msg: fmt.Sprintf("fractional values aren't supported for %ss", name)}
-			}
+		name := printUnitSingular(part.Op)
+		count, err := strconv.ParseFloat(part.Text, 64)
+		if err != nil || math.IsNaN(count) || math.IsInf(count, 0) {
 			return Duration{}, &Error{Pos: part.Pos, Msg: fmt.Sprintf("invalid %s count %q", name, part.Text)}
 		}
-		if count > math.MaxInt/12 || count < -math.MaxInt/12 {
-			return Duration{}, outOfRange
-		}
+		var d Duration
+		ok := true
 		switch part.Op {
 		case "day":
-			return Duration{Days: count}, nil
+			d.Days, d.Nanos, ok = splitDays(count)
 		case "week":
-			return Duration{Days: 7 * count}, nil
+			d.Days, d.Nanos, ok = splitDays(count * 7)
 		case "businessday":
-			return Duration{BizDays: count}, nil
+			d.BizDays, ok = wholeNumber(count)
+		default:
+			factor, _ := monthUnitFactor(part.Op)
+			d.Months, ok = wholeNumber(count * factor)
 		}
-		factor, _ := monthUnitFactor(part.Op)
-		return Duration{Months: count * int(factor)}, nil
+		switch {
+		case math.Abs(count) >= math.MaxInt/12:
+			return Duration{}, outOfRange
+		case !ok:
+			return Duration{}, &Error{Pos: part.Pos, Msg: fmt.Sprintf("fractional values aren't supported for %ss", name)}
+		}
+		return d, nil
 	default:
 		return Duration{}, &Error{Pos: part.Pos, Msg: fmt.Sprintf("%s can't be used as a duration", printUnitSingular(part.Op))}
 	}
+}
+
+// wholeNumber converts f to an int when it is whole, allowing for float rounding (49 * (1.0 / 49)).
+func wholeNumber(f float64) (int, bool) {
+	r := math.Round(f)
+	if math.Abs(r) >= math.MaxInt || math.Abs(f-r) > 1e-9 {
+		return 0, false
+	}
+	return int(r), true
+}
+
+// splitDays turns a number of days into whole calendar days and a fixed remainder: 1.5 is 1d 12h.
+func splitDays(f float64) (int, time.Duration, bool) {
+	if whole, ok := wholeNumber(f); ok {
+		return whole, 0, true
+	}
+	whole, rest := math.Modf(f)
+	if math.Abs(whole) >= math.MaxInt {
+		return 0, 0, false
+	}
+	return int(whole), time.Duration(math.Round(rest * float64(24*time.Hour))), true
 }
 
 func addDuration(t time.Time, d Duration, cfg Config) time.Time {
@@ -365,9 +389,7 @@ func shiftValueByDur(pos int, lhs Value, d Duration, ctx Context, isSub bool) (V
 	}
 }
 
-func evalMul(pos int, lhs, rhs Value) (Value, error) { return scaleValue(pos, lhs, rhs, false) }
-
-func scaleValue(pos int, lhs, rhs Value, division bool) (Value, error) {
+func evalMul(pos int, lhs, rhs Value) (Value, error) {
 	if lhs.Kind == KNumber && rhs.Kind == KNumber {
 		unit := ""
 		switch {
@@ -378,46 +400,102 @@ func scaleValue(pos int, lhs, rhs Value, division bool) (Value, error) {
 		}
 		return Value{Kind: KNumber, N: lhs.N * rhs.N, Unit: unit}, nil
 	}
-	var unit string
-	var dur Duration
-	var factor float64
 	switch {
 	case lhs.Kind == KDur && rhs.Kind == KNumber:
-		dur = lhs.D
-		unit = lhs.Unit
-		factor = rhs.N
+		return scaleDuration(pos, lhs, func(x float64) float64 { return x * rhs.N })
 	case lhs.Kind == KNumber && rhs.Kind == KDur:
-		dur = rhs.D
-		unit = rhs.Unit
-		factor = lhs.N
+		return scaleDuration(pos, rhs, func(x float64) float64 { return x * lhs.N })
 	default:
 		return Value{}, &Error{
 			Pos: pos,
 			Msg: fmt.Sprintf("cannot multiply %s by %s", kindName(lhs.Kind), kindName(rhs.Kind)),
 		}
 	}
+}
 
-	if (!division && (dur.Months != 0 || dur.Days != 0 || dur.BizDays != 0) && factor != math.Trunc(factor)) || float64(dur.Months)*factor != math.Trunc(float64(dur.Months)*factor) || float64(dur.Days)*factor != math.Trunc(float64(dur.Days)*factor) || float64(dur.BizDays)*factor != math.Trunc(float64(dur.BizDays)*factor) {
-		return Value{}, &Error{
-			Pos: pos,
-			Msg: "cannot multiply months or days by a fractional number",
+func evalDiv(pos int, lhs, rhs Value) (Value, error) {
+	byZero := &Error{Pos: pos, Msg: "division by zero"}
+	if rhs.Kind == KDur {
+		lhs, err := asDuration(pos, lhs, true)
+		if err != nil {
+			return Value{}, err
 		}
+		if lhs.Kind != KDur {
+			return Value{}, &Error{Pos: pos, Msg: fmt.Sprintf("cannot divide %s by a duration", kindName(lhs.Kind))}
+		}
+		if rhs.D == (Duration{}) {
+			return Value{}, byZero
+		}
+		n, err := durationRatio(pos, lhs, rhs)
+		return Value{Kind: KNumber, N: n}, err
 	}
-	prod := float64(dur.Nanos) * factor
-	largest := max(math.Abs(prod), math.Abs(float64(dur.Months)*factor), math.Abs(float64(dur.Days)*factor), math.Abs(float64(dur.BizDays)*factor))
-	if largest >= math.MaxInt64 {
+	if rhs.Kind != KNumber {
+		return Value{}, &Error{Pos: pos, Msg: "divisor must be a number or a duration"}
+	}
+	if rhs.N == 0 {
+		return Value{}, byZero
+	}
+	switch lhs.Kind {
+	case KNumber:
+		n, unit := rhs.N, lhs.Unit
+		if rhs.Unit != "" && lhs.Unit != "" {
+			var err error
+			if n, err = convertNumberUnit(pos, rhs.N, rhs.Unit, lhs.Unit); err != nil {
+				return Value{}, err
+			}
+		}
+		if rhs.Unit != "" {
+			unit = ""
+		}
+		return Value{Kind: KNumber, N: lhs.N / n, Unit: unit}, nil
+	case KDur:
+		return scaleDuration(pos, lhs, func(x float64) float64 { return x / rhs.N })
+	default:
+		return Value{}, &Error{Pos: pos, Msg: fmt.Sprintf("cannot divide %s", kindName(lhs.Kind))}
+	}
+}
+
+// durationRatio is how many times b fits in a. Months and business days have no fixed length,
+// so they only divide by themselves.
+func durationRatio(pos int, a, b Value) (float64, error) {
+	x, y := a.D, b.D
+	switch {
+	case x.BizDays != 0 || y.BizDays != 0:
+		if hasNonBiz(x) || hasNonBiz(y) {
+			return 0, &Error{Pos: pos, Msg: "a business day has no fixed length, so it only divides by business days"}
+		}
+		return float64(x.BizDays) / float64(y.BizDays), nil
+	case x.Months != 0 || y.Months != 0:
+		if x.Days != 0 || x.Nanos != 0 || y.Days != 0 || y.Nanos != 0 {
+			return 0, &Error{Pos: pos, Msg: "a month has no fixed length, so it only divides by months or years"}
+		}
+		return float64(x.Months) / float64(y.Months), nil
+	}
+	const day = float64(24 * time.Hour)
+	total := float64(x.Days)*day + float64(x.Nanos)
+	if a.HasEnds && y.Days == 0 { // hours between two dates are the real ones
+		total = math.Copysign(float64(a.End.Sub(a.T)), total)
+	}
+	return total / (float64(y.Days)*day + float64(y.Nanos)), nil
+}
+
+// scaleDuration applies a multiplication or division to every part of a duration.
+func scaleDuration(pos int, v Value, scale func(float64) float64) (Value, error) {
+	const tooBig = math.MaxInt64 / 2
+	months, days, biz, nanos := scale(float64(v.D.Months)), scale(float64(v.D.Days)), scale(float64(v.D.BizDays)), scale(float64(v.D.Nanos))
+	if max(math.Abs(months), math.Abs(days), math.Abs(biz), math.Abs(nanos)) >= tooBig {
 		return Value{}, &Error{Pos: pos, Msg: "duration out of range"}
 	}
-	return Value{
-		Kind: KDur,
-		Unit: unit,
-		D: Duration{
-			Months:  int(float64(dur.Months) * factor),
-			Days:    int(float64(dur.Days) * factor),
-			BizDays: int(float64(dur.BizDays) * factor),
-			Nanos:   time.Duration(math.Round(prod)),
-		},
-	}, nil
+	var d Duration
+	var okMonths, okBiz bool
+	d.Months, okMonths = wholeNumber(months)
+	d.BizDays, okBiz = wholeNumber(biz)
+	if !okMonths || !okBiz {
+		return Value{}, &Error{Pos: pos, Msg: "months and business days can't be fractional"}
+	}
+	d.Days, d.Nanos, _ = splitDays(days)
+	d.Nanos += time.Duration(math.Round(nanos))
+	return Value{Kind: KDur, Unit: v.Unit, D: d}, nil
 }
 
 func addTimeNanos(v Value, delta time.Duration) Value {

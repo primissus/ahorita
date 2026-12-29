@@ -288,7 +288,7 @@ func classifyStage(n Node) (stageClass, int) {
 
 func isValueOp(op string) bool {
 	switch op {
-	case "date", "datetime", "clock", "slash", "unix",
+	case "date", "isoweek", "datetime", "clock", "slash", "unix",
 		"now", "today", "yesterday", "tomorrow",
 		"dur", "num", "ago", "in", "span", "count", "during",
 		"every", "cron", "alias", "if", "pipe", "offset":
@@ -375,6 +375,9 @@ func (ev *evaluator) evalNode(n Node, in Value) (Value, error) {
 			return Value{}, err
 		}
 		return Value{Kind: KDate, T: t, Local: true}, nil
+
+	case "isoweek":
+		return ev.evalISOWeek(n)
 
 	case "datetime":
 		return ev.evalDateTime(n, ev.loc)
@@ -509,6 +512,8 @@ func (ev *evaluator) evalNode(n Node, in Value) (Value, error) {
 			return Value{}, &Error{Pos: n.Pos, Msg: fmt.Sprintf("cannot negate %s", kindName(v.Kind))}
 		}
 		return v, nil
+	case "roundto":
+		return ev.evalRoundTo(n, in)
 	case "round", "ceil", "floor", "abs", "fix":
 		v := in
 		if len(n.Args) > 0 {
@@ -559,20 +564,7 @@ func (ev *evaluator) evalNode(n Node, in Value) (Value, error) {
 		case "*":
 			return evalMul(n.Pos, lhs, rhs)
 		case "/":
-			if rhs.Kind != KNumber {
-				return Value{}, &Error{Pos: n.Pos, Msg: "divisor must be a number"}
-			}
-			if rhs.N == 0 {
-				return Value{}, &Error{Pos: n.Pos, Msg: "division by zero"}
-			}
-			if lhs.Kind == KNumber {
-				unit := ""
-				if rhs.Unit == "" {
-					unit = lhs.Unit
-				}
-				return Value{Kind: KNumber, N: lhs.N / rhs.N, Unit: unit}, nil
-			}
-			return scaleValue(n.Pos, lhs, Value{Kind: KNumber, N: 1 / rhs.N}, true)
+			return evalDiv(n.Pos, lhs, rhs)
 		default:
 			return Value{}, &Error{Pos: n.Pos, Msg: fmt.Sprintf("unsupported operator %q", n.Op)}
 		}
@@ -1029,6 +1021,73 @@ func (ev *evaluator) evalDateTime(n Node, targetLoc *time.Location) (Value, erro
 		t = t.Add(time.Duration(nsec))
 	}
 	return Value{Kind: KDateTime, T: t, Local: true}, nil
+}
+
+// evalISOWeek is "2026-W46", always Monday to Sunday as in ISO 8601, or one day of it: "2026-W46-6".
+func (ev *evaluator) evalISOWeek(n Node) (Value, error) {
+	invalid := &Error{Pos: n.Pos, Msg: fmt.Sprintf("invalid ISO week %q", n.Text)}
+	parts := strings.Split(n.Text, "-")
+	year, err1 := strconv.Atoi(parts[0])
+	week, err2 := strconv.Atoi(parts[1][1:])
+	if err1 != nil || err2 != nil || year < 1 {
+		return Value{}, invalid
+	}
+	// January 4th is always in week 1.
+	jan4 := time.Date(year, time.January, 4, 0, 0, 0, 0, ev.loc)
+	monday := weekStart(jan4, Config{WeekStart: time.Monday}).AddDate(0, 0, 7*(week-1))
+	if y, w := monday.ISOWeek(); y != year || w != week {
+		return Value{}, invalid
+	}
+	if len(parts) == 2 {
+		return Value{Kind: KSpan, T: monday, End: monday.AddDate(0, 0, 7), Days: true, Local: true}, nil
+	}
+	day, err := strconv.Atoi(parts[2])
+	if err != nil || day < 1 || day > 7 {
+		return Value{}, invalid
+	}
+	return Value{Kind: KDate, T: monday.AddDate(0, 0, day-1), Local: true}, nil
+}
+
+// evalRoundTo moves a time to a multiple of a step, counted from local midnight.
+func (ev *evaluator) evalRoundTo(n Node, in Value) (Value, error) {
+	d, err := evalDur(n.Args[0])
+	if err != nil {
+		return Value{}, err
+	}
+	const day = 24 * time.Hour
+	if d.Months != 0 || d.BizDays != 0 || d.Days > 1 || d.Nanos > day || time.Duration(d.Days)*day+d.Nanos > day || d == (Duration{}) {
+		return Value{}, &Error{Pos: n.Args[0].Pos, Msg: "the step must be between zero and one day"}
+	}
+	if in.Kind != KDateTime && in.Kind != KTime {
+		return Value{}, &Error{Pos: n.Pos, Msg: fmt.Sprintf("only a time can be rounded to a step, got %s", kindName(in.Kind))}
+	}
+	step := time.Duration(d.Days)*day + d.Nanos
+	h, mi, s := in.T.Clock()
+	clock := time.Duration(h)*time.Hour + time.Duration(mi)*time.Minute + time.Duration(s)*time.Second + time.Duration(in.T.Nanosecond())
+	target := clock / step * step
+	switch {
+	case n.Text == "ceil" && target < clock, n.Text == "round" && clock-target >= step-(clock-target):
+		target = min(target+step, day)
+	}
+	if in.Kind == KTime {
+		return addTimeNanos(in, target-clock), nil
+	}
+
+	// Adding keeps the right side of a repeated hour, unless the way there crosses a DST change.
+	moved := in.T.Add(target - clock)
+	_, before := in.T.Zone()
+	if _, after := moved.Zone(); before != after {
+		y, m, d := in.T.Date()
+		midnight := time.Date(y, m, d, 0, 0, 0, 0, in.T.Location())
+		moved = midnight.Add(target) // when the change skips that time of day
+		if target == day {
+			moved = midnight.AddDate(0, 0, 1)
+		} else if c, err := wall(y, m, d, int(target/time.Hour), int(target%time.Hour/time.Minute), int(target%time.Minute/time.Second), in.T.Location()); err == nil {
+			moved = c.Add(target % time.Second)
+		}
+	}
+	in.T = moved
+	return in, nil
 }
 
 func parseISODate(s string, pos int) (int, time.Month, int, error) {

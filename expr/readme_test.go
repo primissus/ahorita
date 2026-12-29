@@ -34,8 +34,11 @@ var readmeCases = []readmeCase{
 
 	{line: "5 days + 1               → 6d (the number inherits days)", input: "5 days + 1", want: "6d"},
 	{line: "6 days / 2               → 3d", input: "6 days / 2", want: "3d"},
+	{line: "8h / 30m                 → 16 (how many times it fits)", input: "8h / 30m", want: "16"},
+	{line: "1.5 days                 → 1d 12h", input: "1.5 days", want: "1d 12h"},
 	{line: "from monday to friday, in weeks, + 0.6, fixed 2  → 1.31 weeks", input: "from monday to friday, in weeks, + 0.6, fixed 2", want: "1.31 weeks"},
 	{line: "5 / 2, round             → 3 (also ceil, floor, abs)", input: "5 / 2, round", want: "3"},
+	{line: "2026-11-14 14:38, round to 15m  → 2026-11-14T14:45:00-06:00 (also floor, ceil)", input: "2026-11-14 14:38, round to 15m", want: "2026-11-14T14:45:00-06:00"},
 	{line: "1 / 8, fix 3             → 0.125", input: "1 / 8, fix 3", want: "0.125"},
 
 	// Relative / natural language
@@ -54,6 +57,7 @@ var readmeCases = []readmeCase{
 	{line: "in Q3", input: "in Q3", want: "2026-07-01 → 2026-09-30"},
 	{line: "2nd week, H2", input: "2nd week, H2", want: "2026-07-06 → 2026-07-12"},
 	{line: "week 2", input: "week 2", want: "2026-01-05 → 2026-01-11"},
+	{line: "2026-W46                 → an ISO week, 2026-11-09 → 2026-11-15 (2026-W46-6 is its Saturday)", input: "2026-W46", want: "2026-11-09 → 2026-11-15"},
 	{line: "on aug 20th              → this year", input: "on aug 20th", want: "2026-08-20"},
 	{line: "on sept, past year", input: "on sept, past year", want: "2025-09-01 → 2025-09-30"},
 	{line: "last friday of november  → position in a period: first, 2nd, …, last", input: "last friday of november", want: "2026-11-27"},
@@ -64,6 +68,7 @@ var readmeCases = []readmeCase{
 	// Durations & ranges
 	{line: "2h", input: "2h", want: "2h"},
 	{line: "90m                      → 1h 30m", input: "90m", want: "1h 30m"},
+	{line: "P1DT2H                   → 1d 2h (ISO 8601 durations)", input: "P1DT2H", want: "1d 2h"},
 	{line: "180s in hours            → 0.05 hours (direct conversion; also millis, halfs, quarters)", input: "180s in hours", want: "0.05 hours"},
 	{line: "yesterday 2pm - now, in hours", input: "yesterday 2pm - now, in hours", want: "-24.5 hours"},
 	{line: "during 2 days", input: "during 2 days", want: "2026-11-14 → 2026-11-15"},

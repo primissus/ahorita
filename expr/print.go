@@ -18,7 +18,7 @@ func (e Expr) String() string {
 // String prints the node in canonical English.
 func (n Node) String() string {
 	switch n.Op {
-	case "date", "datetime", "clock", "slash", "num", "year", "weekday":
+	case "date", "isoweek", "datetime", "clock", "slash", "num", "year", "weekday":
 		return n.Text
 	case "key":
 		switch n.Text {
@@ -56,6 +56,8 @@ func (n Node) String() string {
 			return n.Op + "(" + n.Args[0].String() + ")"
 		}
 		return n.Op
+	case "roundto":
+		return n.Text + " to " + n.Args[0].String()
 	case "fix":
 		return "fix " + n.Text
 	case "take":

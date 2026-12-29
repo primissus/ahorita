@@ -5,11 +5,13 @@ package expr
 // An empty value marks a filler word that Normalize drops.
 var vocabES = map[string]string{
 	// Values
-	"ahora":   "now",
-	"ahorita": "now",
-	"hoy":     "today",
-	"ayer":    "yesterday",
-	"manana":  "tomorrow",
+	"ahora":     "now",
+	"ahorita":   "now",
+	"hoy":       "today",
+	"ayer":      "yesterday",
+	"manana":    "tomorrow",
+	"redondear": "round",
+	"redondea":  "round",
 
 	// Relative
 	"pasado":      "last",
