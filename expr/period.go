@@ -474,6 +474,9 @@ func (ev *evaluator) evalWeek(n Node, in Value) (Value, error) {
 	if err != nil || num < 1 {
 		return Value{}, &Error{Pos: n.Pos, Msg: fmt.Sprintf("week number %q must be at least 1", n.Text)}
 	}
+	if num > 53*maxYear {
+		return Value{}, &Error{Pos: n.Pos, Msg: fmt.Sprintf("week %d starts after the period ends", num)}
+	}
 
 	var pStart, pEnd time.Time
 	if in.Kind == KSpan {

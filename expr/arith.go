@@ -12,76 +12,64 @@ func evalDur(n Node) (Duration, error) {
 	var d Duration
 	var hasBiz, hasOther bool
 	for _, part := range n.Args {
-		switch part.Op {
-		case "businessday":
+		p, err := evalDurPart(part)
+		if err != nil {
+			return Duration{}, err
+		}
+		if part.Op == "businessday" {
 			hasBiz = true
-			if hasOther {
-				return Duration{}, &Error{Pos: part.Pos, Msg: "business days can't be combined with other units"}
-			}
-			count, err := strconv.Atoi(part.Text)
-			if err != nil {
-				if strings.ContainsRune(part.Text, '.') {
-					return Duration{}, &Error{Pos: part.Pos, Msg: "fractional values aren't supported for business days"}
-				}
-				return Duration{}, &Error{Pos: part.Pos, Msg: fmt.Sprintf("invalid business day count %q", part.Text)}
-			}
-			d.BizDays += count
-		case "millisecond", "second", "minute", "hour":
+		} else {
 			hasOther = true
-			if hasBiz {
-				return Duration{}, &Error{Pos: part.Pos, Msg: "business days can't be combined with other units"}
-			}
-			f, err := strconv.ParseFloat(part.Text, 64)
-			if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-				return Duration{}, &Error{Pos: part.Pos, Msg: fmt.Sprintf("invalid duration value %q", part.Text)}
-			}
-			var unit time.Duration
-			switch part.Op {
-			case "millisecond":
-				unit = time.Millisecond
-			case "second":
-				unit = time.Second
-			case "minute":
-				unit = time.Minute
-			case "hour":
-				unit = time.Hour
-			}
-			prod := f * float64(unit)
-			if prod > float64(math.MaxInt64) || prod < float64(math.MinInt64) {
-				return Duration{}, &Error{Pos: part.Pos, Msg: "duration out of range"}
-			}
-			d.Nanos += time.Duration(math.Round(prod))
-		case "day", "week", "month", "quarter", "half", "year":
-			hasOther = true
-			if hasBiz {
-				return Duration{}, &Error{Pos: part.Pos, Msg: "business days can't be combined with other units"}
-			}
-			count, err := strconv.Atoi(part.Text)
-			if err != nil {
-				if strings.ContainsRune(part.Text, '.') {
-					return Duration{}, &Error{Pos: part.Pos, Msg: fmt.Sprintf("fractional values aren't supported for %ss", part.Op)}
-				}
-				return Duration{}, &Error{Pos: part.Pos, Msg: fmt.Sprintf("invalid %s count %q", part.Op, part.Text)}
-			}
-			switch part.Op {
-			case "day":
-				d.Days += count
-			case "week":
-				d.Days += 7 * count
-			case "month":
-				d.Months += count
-			case "quarter":
-				d.Months += 3 * count
-			case "half":
-				d.Months += 6 * count
-			case "year":
-				d.Months += 12 * count
-			}
-		default:
-			return Duration{}, &Error{Pos: part.Pos, Msg: fmt.Sprintf("%s can't be used as a duration", printUnitSingular(part.Op))}
+		}
+		if hasBiz && hasOther {
+			return Duration{}, &Error{Pos: part.Pos, Msg: "business days can't be combined with other units"}
+		}
+		var ok bool
+		if d, ok = addDurations(d, p); !ok {
+			return Duration{}, &Error{Pos: part.Pos, Msg: "duration out of range"}
 		}
 	}
 	return d, nil
+}
+
+func evalDurPart(part Node) (Duration, error) {
+	outOfRange := &Error{Pos: part.Pos, Msg: "duration out of range"}
+	switch part.Op {
+	case "millisecond", "second", "minute", "hour":
+		f, err := strconv.ParseFloat(part.Text, 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return Duration{}, &Error{Pos: part.Pos, Msg: fmt.Sprintf("invalid duration value %q", part.Text)}
+		}
+		unit, _ := fixedUnitNanos(part.Op)
+		if math.Abs(f*unit) >= math.MaxInt64 {
+			return Duration{}, outOfRange
+		}
+		return Duration{Nanos: time.Duration(math.Round(f * unit))}, nil
+	case "day", "week", "month", "quarter", "half", "year", "businessday":
+		count, err := strconv.Atoi(part.Text)
+		if err != nil {
+			name := printUnitSingular(part.Op)
+			if strings.ContainsRune(part.Text, '.') {
+				return Duration{}, &Error{Pos: part.Pos, Msg: fmt.Sprintf("fractional values aren't supported for %ss", name)}
+			}
+			return Duration{}, &Error{Pos: part.Pos, Msg: fmt.Sprintf("invalid %s count %q", name, part.Text)}
+		}
+		if count > math.MaxInt/12 || count < -math.MaxInt/12 {
+			return Duration{}, outOfRange
+		}
+		switch part.Op {
+		case "day":
+			return Duration{Days: count}, nil
+		case "week":
+			return Duration{Days: 7 * count}, nil
+		case "businessday":
+			return Duration{BizDays: count}, nil
+		}
+		factor, _ := monthUnitFactor(part.Op)
+		return Duration{Months: count * int(factor)}, nil
+	default:
+		return Duration{}, &Error{Pos: part.Pos, Msg: fmt.Sprintf("%s can't be used as a duration", printUnitSingular(part.Op))}
+	}
 }
 
 func addDuration(t time.Time, d Duration, cfg Config) time.Time {
@@ -108,9 +96,7 @@ func addDuration(t time.Time, d Duration, cfg Config) time.Time {
 			t = time.Date(ty, tm, day, h, mi, s, nsec, loc)
 		}
 	}
-	if d.Days != 0 {
-		t = t.AddDate(0, 0, d.Days)
-	}
+	t = addDays(t, d.Days)
 	if d.Nanos != 0 {
 		t = t.Add(d.Nanos)
 	}
@@ -118,11 +104,54 @@ func addDuration(t time.Time, d Duration, cfg Config) time.Time {
 }
 
 func addDurationCtx(pos int, t time.Time, d Duration, ctx Context) (time.Time, error) {
+	// Past these limits the date can't be in range, and time.Time would overflow.
+	const maxMonths, maxDays = 12 * maxYear, 366 * maxYear
+	if d.Months > maxMonths || d.Months < -maxMonths || d.Days > maxDays || d.Days < -maxDays ||
+		d.BizDays > maxDays || d.BizDays < -maxDays {
+		return time.Time{}, errDateRange(pos)
+	}
 	t = addDuration(t, d, ctx.Cfg)
 	if d.BizDays != 0 {
 		return addBusinessDays(pos, t, d.BizDays, ctx)
 	}
 	return t, nil
+}
+
+// addInts adds a and b and reports whether the sum fits.
+func addInts(a, b int) (int, bool) {
+	s := a + b
+	return s, (s > a) == (b > 0)
+}
+
+// addDurations adds two durations and reports whether every part fits.
+func addDurations(a, b Duration) (Duration, bool) {
+	months, ok1 := addInts(a.Months, b.Months)
+	days, ok2 := addInts(a.Days, b.Days)
+	biz, ok3 := addInts(a.BizDays, b.BizDays)
+	nanos, ok4 := addInts(int(a.Nanos), int(b.Nanos))
+	return Duration{Months: months, Days: days, BizDays: biz, Nanos: time.Duration(nanos)}, ok1 && ok2 && ok3 && ok4
+}
+
+// addDays moves t by n calendar days. Zero days leaves t alone: AddDate would move
+// the second 01:30 of a DST change back to the first.
+func addDays(t time.Time, n int) time.Time {
+	if n == 0 {
+		return t
+	}
+	return t.AddDate(0, 0, n)
+}
+
+// calendarDiff is to - from: whole calendar days on from's local clock, then the real time left over.
+func calendarDiff(from, to time.Time) Duration {
+	days := daysBetween(from, to.In(from.Location()))
+	// daysBetween ignores the time of day, so it can go one day too far.
+	switch anchor := addDays(from, days); {
+	case days > 0 && anchor.After(to):
+		days--
+	case days < 0 && anchor.Before(to):
+		days++
+	}
+	return Duration{Days: days, Nanos: to.Sub(addDays(from, days))}
 }
 
 func negateDuration(d Duration) Duration {
@@ -241,7 +270,6 @@ func evalSub(pos int, lhs, rhs Value, ctx Context) (Value, error) {
 				HasEnds: true,
 			}, nil
 		}
-		diff := lhs.T.Sub(rhs.T)
 		t, end := rhs.T, lhs.T
 		if t.After(end) {
 			t, end = end, t
@@ -250,7 +278,7 @@ func evalSub(pos int, lhs, rhs Value, ctx Context) (Value, error) {
 			Kind:    KDur,
 			T:       t,
 			End:     end,
-			D:       Duration{Nanos: diff},
+			D:       calendarDiff(rhs.T, lhs.T),
 			Days:    false,
 			HasEnds: true,
 		}, nil
@@ -324,15 +352,11 @@ func shiftValueByDur(pos int, lhs Value, d Duration, ctx Context, isSub bool) (V
 		if (lhs.D.BizDays != 0 && hasNonBiz(d)) || (d.BizDays != 0 && hasNonBiz(lhs.D)) {
 			return Value{}, &Error{Pos: pos, Msg: "business days can't be combined with other units"}
 		}
-		return Value{
-			Kind: KDur,
-			D: Duration{
-				Months:  lhs.D.Months + d.Months,
-				Days:    lhs.D.Days + d.Days,
-				BizDays: lhs.D.BizDays + d.BizDays,
-				Nanos:   lhs.D.Nanos + d.Nanos,
-			},
-		}, nil
+		sum, ok := addDurations(lhs.D, d)
+		if !ok {
+			return Value{}, &Error{Pos: pos, Msg: "duration out of range"}
+		}
+		return Value{Kind: KDur, D: sum}, nil
 	default:
 		if isSub {
 			return Value{}, &Error{Pos: pos, Msg: fmt.Sprintf("cannot subtract a duration from %s", kindName(lhs.Kind))}
@@ -380,7 +404,8 @@ func scaleValue(pos int, lhs, rhs Value, division bool) (Value, error) {
 		}
 	}
 	prod := float64(dur.Nanos) * factor
-	if prod > float64(math.MaxInt64) || prod < float64(math.MinInt64) {
+	largest := max(math.Abs(prod), math.Abs(float64(dur.Months)*factor), math.Abs(float64(dur.Days)*factor), math.Abs(float64(dur.BizDays)*factor))
+	if largest >= math.MaxInt64 {
 		return Value{}, &Error{Pos: pos, Msg: "duration out of range"}
 	}
 	return Value{

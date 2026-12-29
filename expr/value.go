@@ -62,6 +62,10 @@ func (v Value) String() string {
 		}
 		return v.T.Format("15:04")
 	case KDur:
+		if v.HasEnds {
+			// The day count is already right, and a 25-hour day can leave 24h or more.
+			return formatDurationParts(v.D)
+		}
 		return formatDuration(v.D)
 	case KSpan:
 		if v.Days {
@@ -93,9 +97,7 @@ func (v Value) String() string {
 func formatDuration(d Duration) string {
 	const dayNanos = 24 * time.Hour
 
-	months := d.Months
 	days := d.Days
-	bizDays := d.BizDays
 	nanos := d.Nanos
 
 	if nanos >= dayNanos || nanos <= -dayNanos {
@@ -110,6 +112,12 @@ func formatDuration(d Duration) string {
 		days++
 		nanos -= dayNanos
 	}
+	d.Days, d.Nanos = days, nanos
+	return formatDurationParts(d)
+}
+
+func formatDurationParts(d Duration) string {
+	months, days, bizDays, nanos := d.Months, d.Days, d.BizDays, d.Nanos
 
 	if months == 0 && days == 0 && bizDays == 0 && nanos == 0 {
 		return "0s"

@@ -32,7 +32,8 @@ Grammar of ahorita expressions (canonical English keys after Lex + Normalize):
 	of-expr      = primary [ "of" of-expr ] ;  (* allowed after week, weekday, month, period *)
 
 	primary      = Date | DateTime | SlashDate
-	             | "(" span-expr ")"
+	             | "(" span-expr [ "to" add-expr ] { ( "," | "|" | "to"-stage ) stage } ")"
+	             | "-" of-expr              (* negation; at the start of a later stage "-" subtracts from the input *)
 	             | "@" Number               (* unix *)
 	             | clock                    (* Clock [am|pm], Quantity(am|pm), Number (am|pm) *)
 	             | dur [ "ago" ]
@@ -83,7 +84,10 @@ AST Node Op table (contract with the evaluator):
 	num           | digits                  | -
 	year          | 4-digit year            | -
 	dur           | -                       | parts (Op=unit key, Text=number)
-	+  -  *       | -                       | left, right
+	+  -  *  /    | -                       | left, right
+	neg           | -                       | value
+	input         | -                       | - (the previous stage's value)
+	pipe          | -                       | stages
 	now today     | -                       | -
 	yesterday     | -                       | -
 	tomorrow      | -                       | -
@@ -344,51 +348,43 @@ func parsePipeline(origInput, exprText string, posOffset int, lang Lang, aliases
 		}
 		expr.Stages = append(expr.Stages, stage)
 
-		tok := p.cur()
-		if tok.Kind == EOF {
-			break
-		}
-		if tok.Kind == Op && (tok.Text == "," || tok.Text == "|") {
-			p.next()
-			if p.cur().Kind == EOF {
-				return Expr{}, p.unexpectedErr(p.cur(), "a value")
-			}
+		if p.moreStages() {
 			continue
 		}
-		if tok.Kind == Word && tok.Key == "to" {
-			// "A to B": when B is a value (not a unit, keyword or zone), it is a span like "from A to B".
-			save := p.pos
-			p.next()
-			if p.startsRangeEnd() {
-				toVal, err := p.parseExpr(bpAdd)
-				if err != nil {
-					return Expr{}, err
-				}
-				last := &expr.Stages[len(expr.Stages)-1]
-				*last = Node{Op: "span", Pos: last.Pos, Args: []Node{shareZone(*last, toVal), toVal}}
-				tok = p.cur()
-			} else {
-				p.pos = save
-			}
+		if tok := p.cur(); tok.Kind != EOF {
+			return Expr{}, p.unexpectedErr(tok)
 		}
-		if tok.Kind == EOF {
-			break
-		}
-		if tok.Kind == Op && (tok.Text == "," || tok.Text == "|") {
-			p.next()
-			if p.cur().Kind == EOF {
-				return Expr{}, p.unexpectedErr(p.cur(), "a value")
-			}
-			continue
-		}
-		if tok.Kind == Word && (tok.Key == "to" || (tok.Key == "in" && p.startsInUnit())) {
-			// Stage-level "to" or "in <unit>" starts a new stage without consuming it.
-			continue
-		}
-		return Expr{}, p.unexpectedErr(tok)
+		return expr, nil
 	}
+}
 
-	return expr, nil
+// moreStages consumes a stage separator, if there is one, and reports whether another stage follows.
+// "to" and "in <unit>" start a stage without a separator.
+func (p *parser) moreStages() bool {
+	tok := p.cur()
+	if tok.Kind == Op && (tok.Text == "," || tok.Text == "|") {
+		p.next()
+		return true
+	}
+	return tok.Kind == Word && (tok.Key == "to" || (tok.Key == "in" && p.startsInUnit()))
+}
+
+// rangeTail turns "A to B" into a span like "from A to B" when B is a value, not a unit, keyword or zone.
+func (p *parser) rangeTail(from Node) (Node, error) {
+	if p.cur().Kind != Word || p.cur().Key != "to" {
+		return from, nil
+	}
+	save := p.pos
+	p.next()
+	if !p.startsRangeEnd() {
+		p.pos = save
+		return from, nil
+	}
+	to, err := p.parseExpr(bpAdd)
+	if err != nil {
+		return Node{}, err
+	}
+	return Node{Op: "span", Pos: from.Pos, Args: []Node{shareZone(from, to), to}}, nil
 }
 
 func (p *parser) cur() Token {
@@ -416,6 +412,9 @@ func (p *parser) parseStage() (Node, error) {
 	if err != nil {
 		return Node{}, err
 	}
+	if n, err = p.rangeTail(n); err != nil {
+		return Node{}, err
+	}
 	if p.cur().Kind == Word && p.cur().Key == "inclusive" {
 		p.next()
 		n = Node{Op: "inclusive", Pos: n.Pos, Args: []Node{n}}
@@ -428,7 +427,9 @@ func (p *parser) parseStageBody() (Node, error) {
 	if tok.Kind == Illegal || (tok.Kind == Op && tok.Text == ")") {
 		return Node{}, p.unexpectedErr(tok)
 	}
-	if tok.Kind == Op && (tok.Text == "+" || tok.Text == "-" || tok.Text == "*" || tok.Text == "/") && p.pos > 0 && !p.startsZoneOffset(0) {
+	// "-6" is a zone offset, but "-6 * 2h" is arithmetic.
+	zoneOffset := p.startsZoneOffset(0) && !(p.peek(1).Kind == Number && isArithOp(p.peek(2)))
+	if tok.Kind == Op && (tok.Text == "+" || tok.Text == "-" || tok.Text == "*" || tok.Text == "/") && p.pos > 0 && !zoneOffset {
 		op := p.next()
 		rhs, err := p.parseExpr(bpLowest)
 		if err != nil {
@@ -476,7 +477,7 @@ func (p *parser) parseStageBody() (Node, error) {
 			return p.parseZone()
 		}
 	}
-	if tok.Kind == String || p.startsZoneOffset(0) {
+	if tok.Kind == String || zoneOffset {
 		return p.parseZone()
 	}
 	if tok.Kind == Op && tok.Text == "@" && p.peek(1).Kind != Number {
@@ -713,12 +714,12 @@ func (p *parser) parsePrimary(afterMul bool) (Node, error) {
 			if err != nil {
 				return Node{}, err
 			}
+			if inner, err = p.rangeTail(inner); err != nil {
+				return Node{}, err
+			}
 			// A pipeline inside parentheses: "(8:00 pst, in cst)".
 			stages := []Node{inner}
-			for c := p.cur(); (c.Kind == Op && (c.Text == "," || c.Text == "|")) || (c.Kind == Word && c.Key == "to"); c = p.cur() {
-				if c.Kind == Op {
-					p.next()
-				}
+			for p.moreStages() {
 				st, err := p.parseStage()
 				if err != nil {
 					return Node{}, err
@@ -733,6 +734,14 @@ func (p *parser) parsePrimary(afterMul bool) (Node, error) {
 				return Node{Op: "pipe", Pos: inner.Pos, Args: stages}, nil
 			}
 			return inner, nil
+		}
+		if tok.Text == "-" {
+			p.next()
+			arg, err := p.parseAtomWithOf(true)
+			if err != nil {
+				return Node{}, err
+			}
+			return Node{Op: "neg", Pos: tok.Pos, Args: []Node{arg}}, nil
 		}
 		if tok.Text == "@" && p.peek(1).Kind == Number {
 			atTok := p.next()
@@ -1703,6 +1712,10 @@ func (p *parser) startsPrefixedZoneOffset() bool {
 		return false
 	}
 	return p.startsZoneOffset(1)
+}
+
+func isArithOp(tok Token) bool {
+	return tok.Kind == Op && (tok.Text == "+" || tok.Text == "-" || tok.Text == "*" || tok.Text == "/")
 }
 
 func canTakeOf(op string) bool {

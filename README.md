@@ -185,6 +185,7 @@ today + 3 days           → stays a date (now + 3 days keeps the time)
 date1 - date2            → a length that remembers both ends
 2h * 3
 2 * (1h + 30m)
+-4 * 50m                 → -3h 20m (at the start of a later stage, - subtracts instead)
 5 days + 1               → 6d (the number inherits days)
 6 days / 2               → 3d
 from monday to friday, in weeks, + 0.6, fixed 2  → 1.31 weeks
@@ -193,6 +194,8 @@ from monday to friday, in weeks, + 0.6, fixed 2  → 1.31 weeks
 ```
 
 `today` plus or minus days, weeks, months, years or business days is a date. Clock units on `today` count from the current time (`today + 24h` is this time tomorrow).
+
+Dates run from year 1 to year 9999; a result outside that range is an error. The difference between two date-times is whole calendar days first, then the hours that really passed, so 9:00 to 9:00 two days later is `2d` even across a daylight saving change (`in hours` gives the real `47 hours`).
 
 A bare number added to or subtracted from a single-unit duration inherits that unit. Mixed durations require an explicit unit. Calendar days, months, and business days cannot have fractional components; division must yield whole components. `fix` / `fixed` controls displayed decimal places (0–15). Math functions accept numbers, either as pipeline stages or as calls such as `round(5 / 2)`.
 
@@ -259,9 +262,11 @@ every year aug 20
 …, to ics
 …, to grid
 cron "0 9 * * 1,3"
+cron "0 9 * * 5-7"       → 7 is Sunday, like 0
 …, explain
+cron "*/15 9-17 * * 1-5", explain  → Every 15 minutes, from 09:00 through 17:59, Monday through Friday
 ```
-By default `every …` and `cron "…"` list the next 5 occurrences; `next N` takes 1–1000. Export directly to a file with `ahorita -o standup.ics 'every monday 9am, to ics'`.
+By default `every …` and `cron "…"` list the next 5 occurrences; `next N` takes 1–1000. A schedule that never runs (`cron "0 0 30 2 *"`) is an error. Export directly to a file with `ahorita -o standup.ics 'every monday 9am, to ics'`.
 
 **Timezones**
 ```
@@ -273,6 +278,7 @@ By default `every …` and `cron "…"` list the next 5 occurrences; `next N` ta
 now to Tokyo             → places (IANA city names, case- and accent-insensitive)
 sat 12:30 pm pst, to cst  → bare zone after a clock; CST = your local zone when it uses CST
 9am to 5pm              → a span without "from"
+(9am to 5pm), in hours   → 8 hours (spans work inside parentheses)
 9am to 5pm @ Tokyo       → a zone on the end applies to both ends
 now to Los Angeles       → unquoted multi-word places
 now to CDMX              → aliases (CDMX, NYC, DC, SF, LA, Tokio, Londres, …)

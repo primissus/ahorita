@@ -116,12 +116,24 @@ func (ev *evaluator) evalEvery(n Node) (Value, error) {
 		return Value{}, &Error{Pos: n.Pos, Msg: fmt.Sprintf("invalid recurrence: %v", err)}
 	}
 
-	return Value{
+	return requireRun(n.Pos, Value{
 		Kind: KRecurrence,
 		T:    ev.ctx.Now.In(ev.loc),
 		Days: !hasClock && isDailyOrSlower(opt.Freq),
 		Str:  rule.String(),
-	}, nil
+	})
+}
+
+// requireRun returns v unless the schedule has no occurrence after now.
+func requireRun(pos int, v Value) (Value, error) {
+	list, err := recurTake(v, 1)
+	if err != nil {
+		return Value{}, withErrorPos(pos, toExprError(err))
+	}
+	if len(list.Items) == 0 {
+		return Value{}, &Error{Pos: pos, Msg: "this schedule never runs"}
+	}
+	return v, nil
 }
 
 func fillEveryOption(args []Node, weekStart time.Weekday, opt *rrule.ROption) error {

@@ -404,8 +404,7 @@ func convertType(v Value, ctx Context, typ string) (Value, error) {
 			days := daysBetween(today, v.T)
 			return Value{Kind: KDur, D: Duration{Days: days}, Lang: v.Lang}, nil
 		case KDateTime:
-			diff := v.T.Sub(ctxNow(ctx))
-			return Value{Kind: KDur, D: Duration{Nanos: diff}, Lang: v.Lang}, nil
+			return Value{Kind: KDur, D: calendarDiff(ctxNow(ctx), v.T), HasEnds: true, Lang: v.Lang}, nil
 		case KTime:
 			diff := timeOnToday(v, ctx).Sub(ctxNow(ctx))
 			return Value{Kind: KDur, D: Duration{Nanos: diff}, Lang: v.Lang}, nil

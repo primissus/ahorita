@@ -200,11 +200,11 @@ func classifyStage(n Node) (stageClass, int) {
 			return classifyStage(n.Args[0])
 		}
 		return classOther, 0
-	case "+", "-", "*", "/":
+	case "+", "-", "*", "/", "neg":
 		cur := n
 		for len(cur.Args) > 0 {
 			switch cur.Op {
-			case "+", "-", "*", "at":
+			case "+", "-", "*", "/", "at", "neg":
 				cur = cur.Args[0]
 				continue
 			case "interpret", "inzone":
@@ -331,7 +331,39 @@ func (ev *evaluator) wallAt(pos int, y int, m time.Month, d, h, mi, s int, loc *
 	return t, nil
 }
 
+const maxYear = 9999
+
+func errDateRange(pos int) error {
+	return &Error{Pos: pos, Msg: fmt.Sprintf("date is out of range (years 1 to %d)", maxYear)}
+}
+
+// datesInRange reports whether every date in v falls in years 1 to maxYear.
+func datesInRange(v Value) bool {
+	ok := func(t time.Time) bool { return t.Year() >= 1 && t.Year() <= maxYear }
+	switch v.Kind {
+	case KDate, KDateTime, KTime:
+		return ok(v.T)
+	case KSpan:
+		// End is exclusive, so a span through 9999-12-31 ends in year 10000.
+		return ok(v.T) && ok(v.End.Add(-time.Nanosecond))
+	default:
+		return true
+	}
+}
+
+// node evaluates one AST node against the previous stage's value.
 func (ev *evaluator) node(n Node, in Value) (Value, error) {
+	v, err := ev.evalNode(n, in)
+	if err != nil {
+		return Value{}, err
+	}
+	if !datesInRange(v) {
+		return Value{}, errDateRange(n.Pos)
+	}
+	return v, nil
+}
+
+func (ev *evaluator) evalNode(n Node, in Value) (Value, error) {
 	switch n.Op {
 	case "date":
 		y, m, d, err := parseISODate(n.Text, n.Pos)
@@ -463,6 +495,20 @@ func (ev *evaluator) node(n Node, in Value) (Value, error) {
 		return cur, nil
 	case "input":
 		return in, nil
+	case "neg":
+		v, err := ev.node(n.Args[0], in)
+		if err != nil {
+			return Value{}, err
+		}
+		switch v.Kind {
+		case KDur:
+			v.D = negateDuration(v.D)
+		case KNumber:
+			v.N = -v.N
+		default:
+			return Value{}, &Error{Pos: n.Pos, Msg: fmt.Sprintf("cannot negate %s", kindName(v.Kind))}
+		}
+		return v, nil
 	case "round", "ceil", "floor", "abs", "fix":
 		v := in
 		if len(n.Args) > 0 {

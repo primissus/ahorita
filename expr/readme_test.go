@@ -30,6 +30,7 @@ var readmeCases = []readmeCase{
 	// 2 hours * 3 = 6 hours.
 	{line: "2h * 3", input: "2h * 3", want: "6h"},
 	{line: "2 * (1h + 30m)", input: "2 * (1h + 30m)", want: "3h"},
+	{line: "-4 * 50m                 → -3h 20m (at the start of a later stage, - subtracts instead)", input: "-4 * 50m", want: "-3h 20m"},
 
 	{line: "5 days + 1               → 6d (the number inherits days)", input: "5 days + 1", want: "6d"},
 	{line: "6 days / 2               → 3d", input: "6 days / 2", want: "3d"},
@@ -160,11 +161,13 @@ var readmeCases = []readmeCase{
 		input: `cron "0 9 * * 1,3"`,
 		want:  "2026-11-16T09:00:00-06:00\n2026-11-18T09:00:00-06:00\n2026-11-23T09:00:00-06:00\n2026-11-25T09:00:00-06:00\n2026-11-30T09:00:00-06:00",
 	},
+	{line: "cron \"0 9 * * 5-7\"       → 7 is Sunday, like 0", input: "cron \"0 9 * * 5-7\", next 3", want: "2026-11-15T09:00:00-06:00\n2026-11-20T09:00:00-06:00\n2026-11-21T09:00:00-06:00"},
 	{
 		line:  "…, explain",
 		input: `cron "0 9 * * 1,3", explain`,
 		want:  "At 09:00 on Monday and Wednesday",
 	},
+	{line: "cron \"*/15 9-17 * * 1-5\", explain  → Every 15 minutes, from 09:00 through 17:59, Monday through Friday", input: "cron \"*/15 9-17 * * 1-5\", explain", want: "Every 15 minutes, from 09:00 through 17:59, Monday through Friday"},
 
 	// Timezones
 	{line: "<time> @ <place>         → read the time as that place's time", input: "2pm @ Tokyo", want: "2026-11-14T14:00:00+09:00"},
@@ -176,6 +179,7 @@ var readmeCases = []readmeCase{
 	{line: "now to Tokyo             → places (IANA city names, case- and accent-insensitive)", input: "now to Tokyo", want: "2026-11-15T05:30:00+09:00"},
 	{line: "sat 12:30 pm pst, to cst  → bare zone after a clock; CST = your local zone when it uses CST", input: "sat 12:30 pm pst, to cst", want: "2026-11-14T14:30:00-06:00"},
 	{line: "9am to 5pm              → a span without \"from\"", input: "9am to 5pm", want: "2026-11-14T09:00:00-06:00 → 2026-11-14T17:00:00-06:00"},
+	{line: "(9am to 5pm), in hours   → 8 hours (spans work inside parentheses)", input: "(9am to 5pm), in hours", want: "8 hours"},
 	{line: "9am to 5pm @ Tokyo       → a zone on the end applies to both ends", input: "9am to 5pm @ Tokyo", want: "2026-11-14T09:00:00+09:00 → 2026-11-14T17:00:00+09:00"},
 	{line: "now to Los Angeles       → unquoted multi-word places", input: "now to Los Angeles", want: "2026-11-14T12:30:00-08:00"},
 	// CDMX is America/Mexico_City (UTC-6), keeping the 14:30 local wall time.

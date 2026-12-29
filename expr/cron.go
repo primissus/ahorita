@@ -2,6 +2,7 @@ package expr
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,12 +17,12 @@ func (ev *evaluator) evalCron(n Node) (Value, error) {
 	if err != nil {
 		return Value{}, err
 	}
-	return Value{
+	return requireRun(n.Pos, Value{
 		Kind: KRecurrence,
 		T:    ev.ctx.Now.In(ev.loc),
 		Days: false,
 		Str:  "CRON " + fields,
-	}, nil
+	})
 }
 
 func parseFiveFieldCron(pos int, spec string) (string, cron.Schedule, error) {
@@ -34,7 +35,11 @@ func parseFiveFieldCron(pos int, spec string) (string, cron.Schedule, error) {
 		return "", nil, &Error{Pos: pos, Msg: "inline cron TZ prefix is not supported; use 5 standard fields and \"to <zone>\""}
 	}
 	fields := strings.Join(strings.Fields(trimmed), " ")
-	sched, err := cron.ParseStandard(fields)
+	std := strings.Fields(fields)
+	if len(std) == 5 {
+		std[4] = sundayAsZero(std[4])
+	}
+	sched, err := cron.ParseStandard(strings.Join(std, " "))
 	if err != nil {
 		return "", nil, &Error{Pos: pos, Msg: err.Error()}
 	}
@@ -312,87 +317,326 @@ func joinIntsComma(vals []int) string {
 	return strings.Join(parts, ",")
 }
 
+// cronPart is one comma-separated item of a cron field: every step-th value from lo to hi.
+type cronPart struct {
+	lo, hi, step int
+	star         bool // written as * or */step
+}
+
+// parseCronField splits a cron field into parts; name reads one number or name.
+func parseCronField(field string, lowest, highest int, name func(string) (int, bool)) ([]cronPart, bool) {
+	var parts []cronPart
+	for _, item := range strings.Split(field, ",") {
+		p := cronPart{lo: lowest, hi: highest, step: 1}
+		span, step, hasStep := strings.Cut(item, "/")
+		if hasStep {
+			var ok bool
+			if p.step, ok = parseExactInt(step, 1, math.MaxInt32); !ok {
+				return nil, false
+			}
+		}
+		if span == "*" || span == "?" {
+			p.star = true
+			parts = append(parts, p)
+			continue
+		}
+		first, last, isRange := strings.Cut(span, "-")
+		var ok bool
+		if p.lo, ok = name(first); !ok {
+			return nil, false
+		}
+		switch {
+		case isRange:
+			if p.hi, ok = name(last); !ok {
+				return nil, false
+			}
+		case hasStep: // "5/10" runs from 5 to the end
+			p.hi = max(p.lo, highest)
+		default:
+			p.hi = p.lo
+		}
+		if p.lo < lowest || p.lo > p.hi {
+			return nil, false
+		}
+		parts = append(parts, p)
+	}
+	return parts, true
+}
+
+// cronValues lists the values the parts select, in order and without repeats.
+func cronValues(parts []cronPart) []int {
+	seen := make(map[int]bool)
+	var out []int
+	for _, p := range parts {
+		for v := p.lo; v <= p.hi; v += p.step {
+			if !seen[v] {
+				seen[v] = true
+				out = append(out, v)
+			}
+		}
+	}
+	sort.Ints(out)
+	return out
+}
+
+func cronNumber(highest int) func(string) (int, bool) {
+	return func(s string) (int, bool) { return parseExactInt(s, 0, highest) }
+}
+
+func parseCronDow(field string) ([]cronPart, bool) {
+	return parseCronField(field, 0, 6, func(s string) (int, bool) {
+		if s == "7" {
+			return 7, true
+		}
+		return parseCronWeekdayToken(s)
+	})
+}
+
+// sundayAsZero rewrites a day-of-week field that uses 7 for Sunday, which robfig/cron rejects.
+func sundayAsZero(field string) string {
+	parts, ok := parseCronDow(field)
+	if !ok {
+		return field
+	}
+	for _, p := range parts {
+		if p.hi == 7 {
+			return joinIntsComma(cronWeekdays(parts))
+		}
+	}
+	return field
+}
+
+// cronWeekdays lists the weekdays the parts select, with Sunday as 0.
+func cronWeekdays(parts []cronPart) []int {
+	days := cronValues(parts)
+	for i, d := range days {
+		days[i] = d % 7
+	}
+	return cronValues(exactParts(days))
+}
+
+func exactParts(vals []int) []cronPart {
+	parts := make([]cronPart, len(vals))
+	for i, v := range vals {
+		parts[i] = cronPart{lo: v, hi: v, step: 1}
+	}
+	return parts
+}
+
+// explainCronLine describes a valid 5-field cron line in words.
 func explainCronLine(spec string, lang Lang) string {
-	parts := strings.Fields(spec)
-	if len(parts) != 5 {
+	f := strings.Fields(spec)
+	if len(f) != 5 {
 		return spec
 	}
-	m, h, dom, mon, dow := parts[0], parts[1], parts[2], parts[3], parts[4]
+	min, ok1 := parseCronField(f[0], 0, 59, cronNumber(59))
+	hour, ok2 := parseCronField(f[1], 0, 23, cronNumber(23))
+	dom, ok3 := parseCronField(f[2], 1, 31, cronNumber(31))
+	mon, ok4 := parseCronField(f[3], 1, 12, parseCronMonth)
+	dow, ok5 := parseCronDow(f[4])
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 {
+		return spec
+	}
+	w := cronWords{lang}
+	when, atTimes := w.time(min, hour)
+	days := w.days(dom, mon, dow)
+	startsWithRange := w.isDayRange(dow) && strings.HasPrefix(days, w.weekdays(dow))
+	switch {
+	case days == "" && atTimes:
+		return when + w.tr(" every day", " todos los días")
+	case days == "":
+		return when
+	case atTimes && !startsWithRange:
+		return when + " " + days
+	default:
+		return when + ", " + days
+	}
+}
 
-	if strings.HasPrefix(m, "*/") && h == "*" && dom == "*" && mon == "*" && dow == "*" {
-		if iv, ok := parseExactInt(m[2:], 1, 59); ok {
-			if lang == ES {
-				if iv == 1 {
-					return "Cada minuto"
-				}
-				return fmt.Sprintf("Cada %d minutos", iv)
+// cronWords builds the English or Spanish phrases of a cron explanation.
+type cronWords struct{ lang Lang }
+
+func (w cronWords) tr(en, es string) string {
+	if w.lang == ES {
+		return es
+	}
+	return en
+}
+
+// every is "Every hour" or "Every 2 hours".
+func (w cronWords) every(n int, en, es string) string {
+	if n == 1 {
+		return w.tr("Every ", "Cada ") + w.tr(en, es)
+	}
+	return fmt.Sprintf("%s%d %ss", w.tr("Every ", "Cada "), n, w.tr(en, es))
+}
+
+func (w cronWords) list(vals []int) string {
+	items := make([]string, len(vals))
+	for i, v := range vals {
+		items[i] = strconv.Itoa(v)
+	}
+	return joinNaturalList(items, w.lang)
+}
+
+func isEvery(parts []cronPart) bool {
+	return len(parts) == 1 && parts[0].star && parts[0].step == 1
+}
+
+// isStepped reports whether parts is a single range or step rather than separate values.
+func isStepped(parts []cronPart) bool {
+	return len(parts) == 1 && (parts[0].star || parts[0].hi > parts[0].lo)
+}
+
+// time describes the minute and hour fields. atTimes is true for a plain list of clock times.
+func (w cronWords) time(min, hour []cronPart) (phrase string, atTimes bool) {
+	mins, hours := cronValues(min), cronValues(hour)
+	onTheHour := len(mins) == 1 && mins[0] == 0
+	if !isStepped(min) && !isStepped(hour) && (onTheHour || len(mins)*len(hours) <= 6) {
+		var times []string
+		for _, h := range hours {
+			for _, m := range mins {
+				times = append(times, fmt.Sprintf("%02d:%02d", h, m))
 			}
-			if iv == 1 {
-				return "Every minute"
-			}
-			return fmt.Sprintf("Every %d minutes", iv)
 		}
+		return w.tr("At ", "A las ") + joinNaturalList(times, w.lang), true
 	}
 
-	if m == "0" && strings.HasPrefix(h, "*/") && dom == "*" && mon == "*" && dow == "*" {
-		if iv, ok := parseExactInt(h[2:], 1, 23); ok {
-			if lang == ES {
-				if iv == 1 {
-					return "Cada hora"
-				}
-				return fmt.Sprintf("Cada %d horas", iv)
-			}
-			if iv == 1 {
-				return "Every hour"
-			}
-			return fmt.Sprintf("Every %d hours", iv)
+	if onTheHour {
+		p := hour[0]
+		phrase = w.every(p.step, "hour", "hora")
+		if !p.star {
+			phrase += fmt.Sprintf(w.tr(" from %02d:00 through %02d:00", " de las %02d:00 a las %02d:00"), p.lo, p.hi)
 		}
+		return phrase, false
 	}
 
-	if mn, okM := parseExactInt(m, 0, 59); okM {
-		if hr, okH := parseExactInt(h, 0, 23); okH {
-			clockStr := fmt.Sprintf("%02d:%02d", hr, mn)
-
-			if dom == "*" && mon == "*" && dow == "*" {
-				if lang == ES {
-					return fmt.Sprintf("A las %s todos los días", clockStr)
-				}
-				return fmt.Sprintf("At %s every day", clockStr)
-			}
-
-			if dom == "*" && mon == "*" && dow != "*" {
-				if strings.EqualFold(dow, "1-5") || strings.EqualFold(dow, "mon-fri") {
-					if lang == ES {
-						return fmt.Sprintf("A las %s, de lunes a viernes", clockStr)
-					}
-					return fmt.Sprintf("At %s, Monday through Friday", clockStr)
-				}
-				if wdays, ok := parseCronWeekdayList(dow); ok {
-					return explainCronWeekdays(clockStr, wdays, lang)
-				}
-			}
-
-			if domNum, okDom := parseExactInt(dom, 1, 31); okDom && dow == "*" {
-				if mon == "*" {
-					if lang == ES {
-						return fmt.Sprintf("A las %s el día %d de cada mes", clockStr, domNum)
-					}
-					return fmt.Sprintf("At %s on day %d of every month", clockStr, domNum)
-				}
-				if monNum, okMon := parseCronMonth(mon); okMon {
-					if lang == ES {
-						return fmt.Sprintf("A las %s el %d de %s", clockStr, domNum, cronMonthNamesES[monNum-1])
-					}
-					return fmt.Sprintf("At %s on %s %d", clockStr, cronMonthNamesEN[monNum-1], domNum)
-				}
-			}
+	ofEveryHour := w.tr(" of every hour", " de cada hora")
+	if isStepped(min) {
+		p := min[0]
+		phrase = w.every(p.step, "minute", "minuto")
+		if p.star {
+			ofEveryHour = ""
+		} else {
+			phrase += fmt.Sprintf(w.tr(" from minute %d through %d", " del minuto %d al %d"), p.lo, p.hi)
 		}
+	} else if len(mins) == 1 {
+		phrase = w.tr("At minute ", "En el minuto ") + w.list(mins)
+	} else {
+		phrase = w.tr("At minutes ", "En los minutos ") + w.list(mins)
 	}
 
-	if lang == ES {
-		return fmt.Sprintf("En el minuto %s, hora %s, día del mes %s, mes %s, día de la semana %s", m, h, dom, mon, dow)
+	if isEvery(hour) {
+		return phrase + ofEveryHour, false
 	}
-	return fmt.Sprintf("At minute %s, hour %s, day of month %s, month %s, day of week %s", m, h, dom, mon, dow)
+	if !isStepped(hour) {
+		if len(hours) == 1 {
+			return phrase + fmt.Sprintf(w.tr(", from %02d:00 through %02d:59", ", de las %02d:00 a las %02d:59"), hours[0], hours[0]), false
+		}
+		return phrase + w.tr(", during hours ", ", durante las horas ") + w.list(hours), false
+	}
+	p := hour[0]
+	if p.step == 1 {
+		if isStepped(min) {
+			phrase += ","
+		} else {
+			phrase += ofEveryHour
+		}
+		return phrase + fmt.Sprintf(w.tr(" from %02d:00 through %02d:59", " de las %02d:00 a las %02d:59"), p.lo, p.hi), false
+	}
+	if w.lang == ES {
+		return phrase + fmt.Sprintf(", una de cada %d horas de las %02d:00 a las %02d:59", p.step, p.lo, p.hi), false
+	}
+	return phrase + fmt.Sprintf(", every %s hour from %02d:00 through %02d:59", printOrdinal(strconv.Itoa(p.step)), p.lo, p.hi), false
+}
+
+func (w cronWords) isDayRange(dow []cronPart) bool {
+	return len(dow) == 1 && !dow[0].star && dow[0].step == 1 && dow[0].hi > dow[0].lo
+}
+
+// days describes the day-of-month, month and day-of-week fields; "" means every day.
+func (w cronWords) days(dom, mon, dow []cronPart) string {
+	months := ""
+	if !isEvery(mon) {
+		names := make([]string, 0, 12)
+		for _, m := range cronValues(mon) {
+			names = append(names, w.tr(cronMonthNamesEN[m-1], cronMonthNamesES[m-1]))
+		}
+		months = joinNaturalList(names, w.lang)
+	}
+	inMonths := ""
+	if months != "" {
+		inMonths = w.tr(" in ", " de ") + months
+	}
+
+	// cron runs when either day field matches, so listing all seven weekdays means every day.
+	allWeek := !dow[0].star && len(cronWeekdays(dow)) == 7
+
+	var phrases []string
+	if !isEvery(dom) && !allWeek {
+		phrases = append(phrases, w.monthDays(dom, mon, months))
+	}
+	if !isEvery(dow) && !allWeek {
+		phrases = append(phrases, w.weekdays(dow)+inMonths)
+	}
+	switch {
+	case len(phrases) > 0:
+		return strings.Join(phrases, w.tr(" or ", " o "))
+	case months != "":
+		return w.tr("every day in ", "todos los días de ") + months
+	default:
+		return ""
+	}
+}
+
+func (w cronWords) monthDays(dom, mon []cronPart, months string) string {
+	days := cronValues(dom)
+	if len(days) == 1 && len(cronValues(mon)) == 1 {
+		if w.lang == ES {
+			return fmt.Sprintf("el %d de %s", days[0], months)
+		}
+		return fmt.Sprintf("on %s %d", months, days[0])
+	}
+	of := w.tr(" of every month", " de cada mes")
+	if months != "" {
+		of = w.tr(" of ", " de ") + months
+	}
+	p := dom[0]
+	switch {
+	case len(days) == 1:
+		return w.tr("on day ", "el día ") + w.list(days) + of
+	case isStepped(dom) && p.step == 1:
+		return fmt.Sprintf(w.tr("on days %d through %d", "del día %d al %d"), p.lo, p.hi) + of
+	case isStepped(dom) && p.star:
+		return fmt.Sprintf(w.tr("every %d days from day 1", "cada %d días desde el día 1"), p.step) + of
+	default:
+		return w.tr("on days ", "los días ") + w.list(days) + of
+	}
+}
+
+func (w cronWords) weekdays(dow []cronPart) string {
+	if w.isDayRange(dow) {
+		from, to := dow[0].lo%7, dow[0].hi%7
+		if w.lang == ES {
+			return "de " + weekdaySingularES(from) + " a " + weekdaySingularES(to)
+		}
+		return cronWeekdayNamesEN[from] + " through " + cronWeekdayNamesEN[to]
+	}
+	days := cronWeekdays(dow)
+	names := make([]string, len(days))
+	for i, d := range days {
+		names[i] = w.tr(cronWeekdayNamesEN[d], cronWeekdayNamesES[d])
+	}
+	return w.tr("on ", "los ") + joinNaturalList(names, w.lang)
+}
+
+// weekdaySingularES undoes the plural of sábados and domingos; the other names don't change.
+func weekdaySingularES(wd int) string {
+	name := cronWeekdayNamesES[wd]
+	if wd == 0 || wd == 6 {
+		return strings.TrimSuffix(name, "s")
+	}
+	return name
 }
 
 var (
@@ -416,19 +660,6 @@ func parseExactInt(s string, min, max int) (int, bool) {
 		return 0, false
 	}
 	return v, true
-}
-
-func parseCronWeekdayList(field string) ([]int, bool) {
-	parts := strings.Split(field, ",")
-	out := make([]int, 0, len(parts))
-	for _, p := range parts {
-		wd, ok := parseCronWeekdayToken(p)
-		if !ok {
-			return nil, false
-		}
-		out = append(out, wd)
-	}
-	return out, len(out) > 0
 }
 
 func parseCronWeekdayToken(tok string) (int, bool) {
@@ -490,22 +721,6 @@ func parseCronMonth(tok string) (int, bool) {
 	default:
 		return 0, false
 	}
-}
-
-func explainCronWeekdays(clockStr string, wdays []int, lang Lang) string {
-	names := make([]string, len(wdays))
-	for i, wd := range wdays {
-		if lang == ES {
-			names[i] = cronWeekdayNamesES[wd]
-		} else {
-			names[i] = cronWeekdayNamesEN[wd]
-		}
-	}
-	joined := joinNaturalList(names, lang)
-	if lang == ES {
-		return fmt.Sprintf("A las %s los %s", clockStr, joined)
-	}
-	return fmt.Sprintf("At %s on %s", clockStr, joined)
 }
 
 func joinNaturalList(items []string, lang Lang) string {
@@ -621,17 +836,11 @@ func convertCronToZone(pos int, v Value, targetLoc *time.Location) (Value, error
 	var origWDs, newWDs []time.Weekday
 	newDow := dowField
 	if dowField != "*" {
-		isMonFri := strings.EqualFold(dowField, "1-5") || strings.EqualFold(dowField, "mon-fri")
-		var wints []int
-		if isMonFri {
-			wints = []int{1, 2, 3, 4, 5}
-		} else {
-			var ok bool
-			wints, ok = parseCronWeekdayList(dowField)
-			if !ok {
-				return Value{}, &Error{Pos: pos, Msg: fmt.Sprintf("cannot shift cron day-of-week %q across timezones", dowField)}
-			}
+		dowParts, ok := parseCronDow(dowField)
+		if !ok {
+			return Value{}, &Error{Pos: pos, Msg: fmt.Sprintf("cannot shift cron day-of-week %q across timezones", dowField)}
 		}
+		wints := cronWeekdays(dowParts)
 		shifted := make([]int, len(wints))
 		origWDs = make([]time.Weekday, len(wints))
 		newWDs = make([]time.Weekday, len(wints))

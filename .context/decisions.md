@@ -163,6 +163,18 @@
 - **Rejected:** Making every count inclusive.
 - **Status:** current
 
+### 2026-12-29 · Audit 2.1 Supported years
+- **Decision:** A date, date-time or span outside years 1–9999 is an error. Standalone durations aren't limited by this; they only fail when the number itself doesn't fit.
+- **Why:** Past those years ISO dates stop being readable and Go's `time.Time` overflows into garbage (`now + 1000000000000y` printed year -169108096481).
+- **Rejected:** Printing five-digit years.
+- **Status:** current
+
+### 2026-12-29 · Audit 2.3 Difference between date-times
+- **Decision:** `B - A` starts at A and walks whole calendar days on A's local clock toward B, then adds the real time left over. A negative result walks backwards from A the same way. Conversions (`in hours`) still use the real elapsed time. `-t range` measures from now the same way.
+- **Why:** 9:00 to 9:00 two days later is two days, even when DST makes it 47 hours; and `A + (B - A)` gives back B.
+- **Rejected:** Dividing the elapsed time by 24 hours (`1d 23h`).
+- **Status:** current
+
 ## Timezones
 
 ### 2026-11-15 · 4.1 Turning a place name into a timezone

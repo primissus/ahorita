@@ -700,6 +700,18 @@ func TestErrorMessages(t *testing.T) {
 			wantErr:  "ahorita: unexpected end of input\n  now +\n       ^\n  expected: a value\n",
 		},
 		{
+			name:     "schedule_never_runs",
+			args:     withTZ(`cron "0 0 30 2 *"`),
+			wantExit: 1,
+			wantErr:  "ahorita: this schedule never runs\n  cron \"0 0 30 2 *\"\n  ^\n",
+		},
+		{
+			name:     "date_out_of_range",
+			args:     withTZ("now + 1000000y"),
+			wantExit: 1,
+			wantErr:  "ahorita: date is out of range (years 1 to 9999)\n  now + 1000000y\n  ^\n",
+		},
+		{
 			name:     "now_plus_2x",
 			args:     withTZ("now + 2x"),
 			wantExit: 1,

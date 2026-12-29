@@ -327,6 +327,9 @@ func addBusinessDays(pos int, t time.Time, n int, ctx Context) (time.Time, error
 	skipped := 0
 	for remaining > 0 {
 		cur = cur.AddDate(0, 0, step)
+		if y := cur.Year(); y < 1 || y > maxYear {
+			return time.Time{}, errDateRange(pos)
+		}
 		ok, err := isBusinessDay(cur, ctx)
 		if err != nil {
 			return time.Time{}, withErrorPos(pos, err)

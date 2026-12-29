@@ -89,6 +89,12 @@ func (n Node) String() string {
 			return n.Op + " " + rhs
 		}
 		return lhs + " " + n.Op + " " + rhs
+	case "neg":
+		arg := printGrouped(n.Args[0], "+", "-", "*", "/")
+		if n.Args[0].Op == "num" {
+			return "- " + arg // "-6" would read back as a zone offset
+		}
+		return "-" + arg
 	case "ago":
 		if len(n.Args) == 0 {
 			return "ago"

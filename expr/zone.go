@@ -334,6 +334,8 @@ var ambiguousAbbrevs = map[string][]string{
 	"ist": {"Asia/Kolkata", "Europe/Dublin", "Asia/Jerusalem"},
 	"bst": {"Europe/London", "Asia/Dhaka"},
 	"ast": {"America/Halifax", "Asia/Riyadh"},
+	// Not an abbreviation: the country and the US state share the name.
+	"georgia": {"Asia/Tbilisi", "America/New_York"},
 }
 
 type cityEntry struct {
