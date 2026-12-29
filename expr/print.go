@@ -129,7 +129,7 @@ func (n Node) String() string {
 		}
 		out := n.Args[0].String() + " " + phrase
 		if len(n.Args) >= 2 {
-			out += " " + n.Args[1].String()
+			out += " " + printGrouped(n.Args[1], "+", "-", "*", "/")
 		}
 		return out
 	case "month":
@@ -181,7 +181,7 @@ func (n Node) String() string {
 		if len(n.Args) < 2 {
 			return "of"
 		}
-		return n.Args[0].String() + " of " + n.Args[1].String()
+		return n.Args[0].String() + " of " + printGrouped(n.Args[1], "+", "-", "*", "/")
 	case "closest":
 		switch len(n.Args) {
 		case 0:
@@ -189,7 +189,7 @@ func (n Node) String() string {
 		case 1:
 			return "closest " + n.Args[0].String()
 		default:
-			return "closest " + n.Args[0].String() + " to " + n.Args[1].String()
+			return "closest " + n.Args[0].String() + " to " + printGrouped(n.Args[1], "+", "-", "*", "/")
 		}
 	case "during":
 		if len(n.Args) == 0 {
