@@ -233,7 +233,7 @@ func classifyStage(n Node) (stageClass, int) {
 		return classPeriod, 3
 	case "week":
 		return classPeriod, 2
-	case "weekday":
+	case "weekday", "nth", "window":
 		return classPeriod, 1
 	case "of":
 		if len(n.Args) >= 1 {
@@ -291,7 +291,7 @@ func isValueOp(op string) bool {
 	case "date", "datetime", "clock", "slash", "unix",
 		"now", "today", "yesterday", "tomorrow",
 		"dur", "num", "ago", "in", "span", "count", "during",
-		"every", "cron", "alias", "if", "pipe":
+		"every", "cron", "alias", "if", "pipe", "offset":
 		return true
 	default:
 		return false
@@ -620,6 +620,15 @@ func (ev *evaluator) evalNode(n Node, in Value) (Value, error) {
 
 	case "bound":
 		return ev.evalBound(n, in)
+
+	case "nth":
+		return ev.evalNth(n, in)
+
+	case "window":
+		return ev.evalWindow(n, in)
+
+	case "offset":
+		return ev.evalOffset(n, in)
 
 	case "span":
 		return ev.evalSpan(n, in)

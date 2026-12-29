@@ -68,6 +68,7 @@
 - **Why:** A period has two ends; picking one silently loses the other.
 - **Rejected:** `next month` = today + 1 month.
 - **Amendment (2026-11-20):** `A to B` is a span like `from A to B` when B is a value (`9am to 5pm`, `monday to friday`). When B is a unit, keyword or zone (`now to Tokyo`, `3 days to hours`), `to` stays the convert stage. A zone typed on the end of a span applies to a clock-only start too (`sat 12:30 to sat 3 pm pst` is PST on both ends); an explicit zone on the start wins.
+- **Amendment (2026-12-29):** `last`/`next` + a counted duration is a rolling window, not a calendar period (Audit 3.4), and a range of two bare clocks can cross midnight (Audit 3.1).
 - **Status:** current
 
 ### 2026-11-14 · 2.4 Unit letters are case-sensitive
@@ -173,6 +174,18 @@
 - **Decision:** `B - A` starts at A and walks whole calendar days on A's local clock toward B, then adds the real time left over. A negative result walks backwards from A the same way. Conversions (`in hours`) still use the real elapsed time. `-t range` measures from now the same way.
 - **Why:** 9:00 to 9:00 two days later is two days, even when DST makes it 47 hours; and `A + (B - A)` gives back B.
 - **Rejected:** Dividing the elapsed time by 24 hours (`1d 23h`).
+- **Status:** current
+
+### 2026-12-29 · Audit 3.1 Overnight ranges
+- **Decision:** In a range of two times of day without dates, an end earlier than the start is on the next day: `10pm to 6am` is 8 hours. Reversed ranges with a date on either end are still an error, and `22:00 - 6:00` is still `16h`.
+- **Why:** A night shift is the only useful reading of those words.
+- **Rejected:** An error; applying the rule to subtraction.
+- **Status:** current
+
+### 2026-12-29 · Audit 3.4 Rolling windows
+- **Decision:** `last N` / `next N` of a calendar unit includes today: `last 7 days` ends today, `next 2 weeks` starts today. `past N` = `last N`. Clock units run up to, or from, this moment (`last 24 hours`). After another stage the window is anchored on that stage, at the end of a span for `last` and at its start for `next`.
+- **Why:** That is how reports and dashboards count, and `last week` already names the calendar week.
+- **Rejected:** Windows that leave today out.
 - **Status:** current
 
 ## Timezones

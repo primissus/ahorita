@@ -1,6 +1,7 @@
 package expr
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -73,8 +74,8 @@ func (n Node) String() string {
 		if len(n.Args) < 2 {
 			return n.Op
 		}
-		lhs := n.Args[0].String()
-		rhs := n.Args[1].String()
+		lhs := printGrouped(n.Args[0])
+		rhs := printGrouped(n.Args[1])
 		switch n.Op {
 		case "*", "/":
 			lhs = printGrouped(n.Args[0], "+", "-")
@@ -144,7 +145,21 @@ func (n Node) String() string {
 		if len(n.Args) == 0 {
 			return n.Text
 		}
-		return n.Text + " of " + n.Args[0].String()
+		return n.Text + " of " + printGrouped(n.Args[0], "+", "-", "*", "/")
+	case "nth":
+		which := n.Text
+		if which != "last" {
+			which = printOrdinal(which)
+		}
+		return which + " " + n.Args[0].String() + " of " + printGrouped(n.Args[1], "+", "-", "*", "/")
+	case "window":
+		return n.Text + " " + n.Args[0].String()
+	case "offset":
+		anchor := n.Args[1].String()
+		if n.Args[1].Op != "offset" {
+			anchor = printGrouped(n.Args[1], "+", "-", "*", "/")
+		}
+		return n.Args[0].String() + " " + n.Text + " " + anchor
 	case "of":
 		if len(n.Args) < 2 {
 			return "of"
@@ -189,6 +204,9 @@ func (n Node) String() string {
 		}
 		if n.Args[1].Op == "default_from" {
 			return "how many " + printPluralTarget(n.Args[0]) + " to " + n.Args[2].String()
+		}
+		if n.Text == "since" {
+			return "how many " + printPluralTarget(n.Args[0]) + " since " + n.Args[1].String()
 		}
 		if n.Text == "from" {
 			return "how many " + printPluralTarget(n.Args[0]) + " from " + n.Args[1].String() + " to " + n.Args[2].String()
@@ -267,12 +285,15 @@ func (n Node) String() string {
 	}
 }
 
+// printGrouped prints an operand, in parentheses when it is one of ops or binds looser than any operator.
 func printGrouped(n Node, ops ...string) string {
 	s := n.String()
-	for _, op := range ops {
-		if n.Op == op {
-			return "(" + s + ")"
-		}
+	switch n.Op {
+	case "offset", "span", "if":
+		return "(" + s + ")"
+	}
+	if slices.Contains(ops, n.Op) {
+		return "(" + s + ")"
 	}
 	return s
 }

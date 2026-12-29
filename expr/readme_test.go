@@ -56,6 +56,10 @@ var readmeCases = []readmeCase{
 	{line: "week 2", input: "week 2", want: "2026-01-05 → 2026-01-11"},
 	{line: "on aug 20th              → this year", input: "on aug 20th", want: "2026-08-20"},
 	{line: "on sept, past year", input: "on sept, past year", want: "2025-09-01 → 2025-09-30"},
+	{line: "last friday of november  → position in a period: first, 2nd, …, last", input: "last friday of november", want: "2026-11-27"},
+	{line: "last business day of month", input: "last business day of month", want: "2026-11-30"},
+	{line: "3 days after 2026-12-25  → 2026-12-28 (also before, from now)", input: "3 days after 2026-12-25", want: "2026-12-28"},
+	{line: "last 7 days              → a rolling window that includes today (last week is the calendar week)", input: "last 7 days", want: "2026-11-08 → 2026-11-14"},
 
 	// Durations & ranges
 	{line: "2h", input: "2h", want: "2h"},
@@ -69,6 +73,7 @@ var readmeCases = []readmeCase{
 	{line: "how many <unit> between <a> and <b>  → the distance: 4 days from the 16th to the 20th", input: "how many days between 2026-11-16 and 2026-11-20", want: "4 days"},
 	{line: "days to 2027-01-01       → shorthand count from today/now", input: "days to 2027-01-01", want: "48 days"},
 	{line: "days to 2027", input: "days to 2027", want: "48 days"},
+	{line: "days since 2026-01-01    → 317 days", input: "days since 2026-01-01", want: "317 days"},
 	{line: "days from 2026-11-16 to 2026-11-20   → counts both ends: 5 days", input: "days from 2026-11-16 to 2026-11-20", want: "5 days"},
 
 	// Conditionals & aliases
@@ -179,6 +184,7 @@ var readmeCases = []readmeCase{
 	{line: "now to Tokyo             → places (IANA city names, case- and accent-insensitive)", input: "now to Tokyo", want: "2026-11-15T05:30:00+09:00"},
 	{line: "sat 12:30 pm pst, to cst  → bare zone after a clock; CST = your local zone when it uses CST", input: "sat 12:30 pm pst, to cst", want: "2026-11-14T14:30:00-06:00"},
 	{line: "9am to 5pm              → a span without \"from\"", input: "9am to 5pm", want: "2026-11-14T09:00:00-06:00 → 2026-11-14T17:00:00-06:00"},
+	{line: "10pm to 6am, in hours    → 8 hours (an earlier end is the next day)", input: "10pm to 6am, in hours", want: "8 hours"},
 	{line: "(9am to 5pm), in hours   → 8 hours (spans work inside parentheses)", input: "(9am to 5pm), in hours", want: "8 hours"},
 	{line: "9am to 5pm @ Tokyo       → a zone on the end applies to both ends", input: "9am to 5pm @ Tokyo", want: "2026-11-14T09:00:00+09:00 → 2026-11-14T17:00:00+09:00"},
 	{line: "now to Los Angeles       → unquoted multi-word places", input: "now to Los Angeles", want: "2026-11-14T12:30:00-08:00"},
@@ -224,6 +230,9 @@ var readmeCases = []readmeCase{
 	{line: "en 3 meses", input: "en 3 meses", want: "2027-02-14T14:30:00-06:00"},
 	// Bare "fin del día" uses today's date (2026-11-14T23:59:59-06:00).
 	{line: "fin del día", input: "fin del día", want: "2026-11-14T23:59:59-06:00"},
+	{line: "último viernes de noviembre", input: "último viernes de noviembre", want: "2026-11-27"},
+	{line: "3 días después de 2026-12-25", input: "3 días después de 2026-12-25", want: "2026-12-28"},
+	{line: "últimos 7 días", input: "últimos 7 días", want: "2026-11-08 → 2026-11-14"},
 	// Saturday 2026-11-14 is not Friday, so takes the "sino lunes" branch -> 2026-11-09.
 	{line: "si hoy es viernes, hoy, sino lunes", input: "si hoy es viernes, hoy, sino lunes", want: "2026-11-09"},
 }

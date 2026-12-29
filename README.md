@@ -218,6 +218,10 @@ in Q3
 week 2
 on aug 20th              → this year
 on sept, past year
+last friday of november  → position in a period: first, 2nd, …, last
+last business day of month
+3 days after 2026-12-25  → 2026-12-28 (also before, from now)
+last 7 days              → a rolling window that includes today (last week is the calendar week)
 ```
 
 **Durations & ranges**
@@ -232,10 +236,11 @@ during 6 weeks, starting …
 how many <unit> between <a> and <b>  → the distance: 4 days from the 16th to the 20th
 days to 2027-01-01       → shorthand count from today/now
 days to 2027
+days since 2026-01-01    → 317 days
 days from 2026-11-16 to 2026-11-20   → counts both ends: 5 days
 ```
 
-`<unit> from A to B` counts both ends, exactly like `from A to B, in <unit>`: `days from tuesday to friday` is `4 days`. The other forms measure the distance and leave the start out: `days between tuesday and friday` is `3 days`, `friday - tuesday` is `3d`, and `days to 2027` is `48 days`. `inclusive` and `--count-inclusive` add the missing end to a distance; they never change `from … to`.
+`<unit> from A to B` counts both ends, exactly like `from A to B, in <unit>`: `days from tuesday to friday` is `4 days`. The other forms measure the distance and leave the start out: `days between tuesday and friday` is `3 days`, `friday - tuesday` is `3d`, `days to 2027` is `48 days`, and `days since 2026-01-01` is `317 days`. `inclusive` and `--count-inclusive` add the missing end to a distance; they never change `from … to`.
 
 **Conditionals & aliases**
 ```
@@ -278,6 +283,7 @@ By default `every …` and `cron "…"` list the next 5 occurrences; `next N` ta
 now to Tokyo             → places (IANA city names, case- and accent-insensitive)
 sat 12:30 pm pst, to cst  → bare zone after a clock; CST = your local zone when it uses CST
 9am to 5pm              → a span without "from"
+10pm to 6am, in hours    → 8 hours (an earlier end is the next day)
 (9am to 5pm), in hours   → 8 hours (spans work inside parentheses)
 9am to 5pm @ Tokyo       → a zone on the end applies to both ends
 now to Los Angeles       → unquoted multi-word places
@@ -313,6 +319,9 @@ la semana pasada
 próximo mes
 en 3 meses
 fin del día
+último viernes de noviembre
+3 días después de 2026-12-25
+últimos 7 días
 si hoy es viernes, hoy, sino lunes
 ```
 

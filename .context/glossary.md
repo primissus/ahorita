@@ -8,6 +8,9 @@
 - **`today` vs `now`** → `today` is a date. `now` is an instant. `yesterday` = `today - 1d` (a date). `2d ago` = `now - 2d` (keeps the time).
 - **Distance vs count** → `days between A and B`, `B - A` and `days to X` measure the distance and leave the start out. `days from A to B` counts both ends, like the span `from A to B`.
 - **Period** → a named stretch of the calendar (`last week`, `next month`, `Q3`, `sept`). Always evaluates to a span.
+- **Position** → a day picked by its place in a period: `last friday of november`, `first business day of december`.
+- **Offset** → a duration counted from a date: `3 days after X`, `2 weeks before X`. A period counts from its nearer edge.
+- **Rolling window** → `last 7 days`, `next 2 weeks`: a span that includes today. `last week` is the calendar week.
 - **Interpret vs convert** → `2pm @ Tokyo` reads the clock time as Tokyo time. `now to Tokyo` shows the same instant on Tokyo's clock.
 - **Output type** → `-t date|datetime|time|range|relative`. Without it, the type follows the result.
 - **Display format** → Java-style pattern (`dd-MM-yyyy HH:mm`) or a preset (`iso`, `rfc3339`, `unix`, `human`). Default is ISO. A result outside the local zone gets its zone name appended.

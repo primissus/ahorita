@@ -23,7 +23,8 @@ Grammar of ahorita expressions (canonical English keys after Lex + Normalize):
 	to-stage     = "to" ( unit | to-key | zone ) ;
 
 	span-expr    = add-expr [ ".." add-expr ] ;
-	add-expr     = mul-expr { ( "+" | "-" ) mul-expr } ;
+	add-expr     = ( mul-expr | offset ) { ( "+" | "-" ) mul-expr } ;
+	offset       = dur ( "before" | "after" | "from" ) ( postfix-expr | offset ) ;
 	mul-expr     = postfix-expr { "*" mul-rhs } ;
 	mul-rhs      = Number                   (* parsed as num even if 4 digits *)
 	             | postfix-expr ;
@@ -39,7 +40,9 @@ Grammar of ahorita expressions (canonical English keys after Lex + Normalize):
 	             | dur [ "ago" ]
 	             | Number                   (* 4 digits -> year, else num *)
 	             | day-first-month [ "last" | "next" | "this" ]
-	             | ( Quantity(ordinal) | "1st".."5th" ) "week"
+	             | ordinal "week"
+	             | ( ordinal | "last" ) ( weekday | "day" | "businessday" ) "of" ( unit | of-expr )
+	             | ( "last" | "next" ) dur  (* rolling window that includes today *)
 	             | "now" | "today" | "yesterday" | "tomorrow"
 	             | ( "last" | "next" | "this" ) ( unit | weekday | month )
 	             | ( "next" "businessday" "onorafter" | "last" "businessday" "onorbefore" ) [ of-expr ]
@@ -59,11 +62,12 @@ Grammar of ahorita expressions (canonical English keys after Lex + Normalize):
 	             | "cron" String
 	             | "from" add-expr "to" add-expr
 	             | "between" add-expr "and" add-expr
-	             | "howmany" ( unit | weekday ) ( "between" add-expr "and" add-expr | "from" add-expr "to" add-expr ) ;
+	             | "howmany" ( unit | weekday ) ( "between" add-expr "and" add-expr | "from" add-expr [ "to" add-expr ] ) ;
 
 	dur          = dur-part { dur-part } ;
 	dur-part     = Quantity(duration-unit) | Number unit ;
 	clock        = Clock [ "am" | "pm" ] | Quantity("am" | "pm") | Number ( "am" | "pm" ) ;
+	ordinal      = Quantity(ordinal) | "1st".."5th" ;
 	month        = month-name [ day ] [ 4-digit-year ]
 	             | day [ "of" ] month-name [ [ "of" ] 4-digit-year ] ;
 	zone         = String
@@ -101,6 +105,9 @@ AST Node Op table (contract with the evaluator):
 	period        | q1..q4 | h1 | h2        | optional year
 	week          | week number             | -
 	bound         | start | end             | unit | target node
+	nth           | position | last         | weekday | unit (day, businessday), unit | period
+	window        | last | next             | dur
+	offset        | before | after          | dur, anchor value
 	of            | -                       | selector, period
 	closest       | -                       | weekday [, anchor value]
 	during        | -                       | dur
@@ -111,7 +118,8 @@ AST Node Op table (contract with the evaluator):
 	take          | count                   | -
 	explain       | -                       | -
 	span          | -                       | from, to
-	count         | "" (distance) | from    | unit | weekday, from, to ("from" counts both ends)
+	count         | "" | from | since       | unit | weekday, from, to ("from" counts both ends,
+	              |                         | the others are distances)
 	inclusive     | -                       | wrapped stage node
 	to            | -                       | unit | zone | key
 	key           | keyword text            | -
@@ -160,7 +168,7 @@ func init() {
 		prefix[kw] = (*parser).parseUnitRel
 	}
 	for _, kw := range []string{"1st", "2nd", "3rd", "4th", "5th"} {
-		prefix[kw] = (*parser).parseOrdWordWeek
+		prefix[kw] = (*parser).parseOrdinal
 	}
 	prefix["ago"] = (*parser).parseAgoPrefix
 	prefix["in"] = (*parser).parseInPrefix
@@ -579,7 +587,12 @@ func (p *parser) startsInZone() bool {
 }
 
 func (p *parser) parseExpr(minBP int) (Node, error) {
-	lhs, err := p.parsePostfix(false)
+	// "3 days after X" only starts an expression: "if today + 3 days after X" compares.
+	parseFirst := p.parseOffset
+	if minBP > bpAdd {
+		parseFirst = func() (Node, error) { return p.parsePostfix(false) }
+	}
+	lhs, err := parseFirst()
 	if err != nil {
 		return Node{}, err
 	}
@@ -620,6 +633,33 @@ func (p *parser) parseExpr(minBP int) (Node, error) {
 		}
 	}
 	return lhs, nil
+}
+
+// parseOffset parses "3 days after X", "2 weeks before X" and "2 days from now".
+func (p *parser) parseOffset() (Node, error) {
+	n, err := p.parsePostfix(false)
+	if err != nil || n.Op != "dur" || p.cur().Kind != Word {
+		return n, err
+	}
+	dir := p.cur().Key
+	switch dir {
+	case "before", "after":
+	case "from":
+		dir = "after"
+	default:
+		return n, nil
+	}
+	save := p.pos
+	p.next()
+	anchor, err := p.parseOffset()
+	if err != nil {
+		return Node{}, err
+	}
+	if anchor.Op == "dur" { // "if 2h before 3h" compares
+		p.pos = save
+		return n, nil
+	}
+	return Node{Op: "offset", Pos: n.Pos, Text: dir, Args: []Node{n, anchor}}, nil
 }
 
 func (p *parser) parsePostfix(afterMul bool) (Node, error) {
@@ -763,7 +803,7 @@ func (p *parser) parsePrimary(afterMul bool) (Node, error) {
 			if p.startsDayFirstMonth() {
 				return p.parseDayFirstMonth(true)
 			}
-			return p.parseOrdinalQtyWeek()
+			return p.parseOrdinal()
 		}
 		return Node{}, p.unexpectedErr(tok)
 	case Number:
@@ -1020,6 +1060,16 @@ func (p *parser) parseInPrefix() (Node, error) {
 func (p *parser) parseRelPrefix() (Node, error) {
 	relTok := p.next()
 	next := p.cur()
+	if relTok.Key != "this" && p.startsDur() {
+		d, err := p.parseDur()
+		if err != nil {
+			return Node{}, err
+		}
+		return Node{Op: "window", Pos: relTok.Pos, Text: relTok.Key, Args: []Node{d}}, nil
+	}
+	if after := p.peek(1); relTok.Key == "last" && startsNthTarget(next) && after.Kind == Word && after.Key == "of" {
+		return p.parseNth(relTok.Pos, "last")
+	}
 	if next.Kind == Word {
 		if isUnitKey(next.Key) {
 			uTok := p.next()
@@ -1157,25 +1207,46 @@ func (p *parser) parseWeekPrefix() (Node, error) {
 	return Node{}, p.unexpectedErr(p.cur(), "a week number", "last", "next", "this")
 }
 
-func (p *parser) parseOrdinalQtyWeek() (Node, error) {
+// parseOrdinal parses "2nd week" and "2nd tuesday of january".
+func (p *parser) parseOrdinal() (Node, error) {
 	ordTok := p.next()
-	if !allDigits(ordTok.Num) {
+	num := ordTok.Num
+	if ordTok.Kind == Word {
+		num = ordTok.Key[:1]
+	}
+	if !allDigits(num) {
 		return Node{}, &Error{Pos: ordTok.Pos, Msg: fmt.Sprintf("invalid ordinal %q", ordTok.Text)}
 	}
 	if p.cur().Kind == Word && p.cur().Key == "week" {
 		p.next()
-		return Node{Op: "week", Pos: ordTok.Pos, Text: ordTok.Num}, nil
+		return Node{Op: "week", Pos: ordTok.Pos, Text: num}, nil
 	}
-	return Node{}, p.unexpectedErr(p.cur(), "week", "a month")
+	if startsNthTarget(p.cur()) {
+		return p.parseNth(ordTok.Pos, num)
+	}
+	return Node{}, p.unexpectedErr(p.cur(), "week", "day", "business day", "a weekday", "a month")
 }
 
-func (p *parser) parseOrdWordWeek() (Node, error) {
-	ordTok := p.next()
-	if p.cur().Kind == Word && p.cur().Key == "week" {
-		p.next()
-		return Node{Op: "week", Pos: ordTok.Pos, Text: ordTok.Key[:1]}, nil
+func startsNthTarget(tok Token) bool {
+	return tok.Kind == Word && (isWeekdayKey(tok.Key) || tok.Key == "day" || tok.Key == "businessday")
+}
+
+// parseNth parses the rest of "last friday of november" after its position ("last" or a number).
+func (p *parser) parseNth(pos int, which string) (Node, error) {
+	tok := p.next()
+	what := Node{Op: "unit", Pos: tok.Pos, Text: tok.Key}
+	if isWeekdayKey(tok.Key) {
+		what.Op = "weekday"
 	}
-	return Node{}, p.unexpectedErr(p.cur(), "week")
+	if p.cur().Kind != Word || p.cur().Key != "of" {
+		return Node{}, p.unexpectedErr(p.cur(), "of")
+	}
+	p.next()
+	period, err := p.parsePeriodTarget()
+	if err != nil {
+		return Node{}, err
+	}
+	return Node{Op: "nth", Pos: pos, Text: which, Args: []Node{what, period}}, nil
 }
 
 func (p *parser) parseWeekday() (Node, error) {
@@ -1290,32 +1361,25 @@ func (p *parser) parseBound() (Node, error) {
 	if p.cur().Kind == Word && p.cur().Key == "of" {
 		p.next() // consume optional "of"
 	}
-
-	next := p.cur()
-	if next.Kind == EOF {
-		return Node{}, p.unexpectedErr(next, "a unit", "a value")
-	}
-	if next.Kind == Word && isUnitKey(next.Key) {
-		if (next.Key == "week" && p.peek(1).Kind == Number) || isRelKey(p.peek(1).Key) {
-			target, err := p.parseAtomWithOf(false)
-			if err != nil {
-				return Node{}, err
-			}
-			return Node{Op: "bound", Pos: bTok.Pos, Text: bTok.Key, Args: []Node{target}}, nil
-		}
-		p.next()
-		return Node{
-			Op:   "bound",
-			Pos:  bTok.Pos,
-			Text: bTok.Key,
-			Args: []Node{{Op: "unit", Pos: next.Pos, Text: next.Key}},
-		}, nil
-	}
-	target, err := p.parseAtomWithOf(false)
+	target, err := p.parsePeriodTarget()
 	if err != nil {
 		return Node{}, err
 	}
 	return Node{Op: "bound", Pos: bTok.Pos, Text: bTok.Key, Args: []Node{target}}, nil
+}
+
+// parsePeriodTarget parses what follows "end of" or "last friday of": a bare unit, meaning
+// the one that contains the input, or a value.
+func (p *parser) parsePeriodTarget() (Node, error) {
+	tok := p.cur()
+	if tok.Kind == EOF {
+		return Node{}, p.unexpectedErr(tok, "a unit", "a value")
+	}
+	if tok.Kind == Word && isUnitKey(tok.Key) && !(tok.Key == "week" && p.peek(1).Kind == Number) && !isRelKey(p.peek(1).Key) {
+		p.next()
+		return Node{Op: "unit", Pos: tok.Pos, Text: tok.Key}, nil
+	}
+	return p.parseAtomWithOf(false)
 }
 
 func (p *parser) parseClosestPrefix() (Node, error) {
@@ -1454,10 +1518,19 @@ func (p *parser) finishCount(pos int, what Node) (Node, error) {
 	if err != nil {
 		return Node{}, err
 	}
-	if p.cur().Kind != Word || p.cur().Key != sep {
+	save := p.pos
+	hasEnd := p.cur().Kind == Word && p.cur().Key == sep
+	if hasEnd {
+		p.next()
+	}
+	if sep == "to" && (!hasEnd || p.cur().Kind != EOF && !p.startsRangeEnd()) {
+		// "days since X" ends now; a "to" that isn't a value is the next stage.
+		p.pos = save
+		return Node{Op: "count", Pos: pos, Text: "since", Args: []Node{what, fromVal, {Op: "default_to", Pos: pos}}}, nil
+	}
+	if !hasEnd {
 		return Node{}, p.unexpectedErr(p.cur(), sep)
 	}
-	p.next()
 	toVal, err := p.parseExpr(bpAdd)
 	if err != nil {
 		return Node{}, err
@@ -1720,7 +1793,7 @@ func isArithOp(tok Token) bool {
 
 func canTakeOf(op string) bool {
 	switch op {
-	case "week", "weekday", "month", "period":
+	case "week", "weekday", "month", "period", "window":
 		return true
 	default:
 		return false
@@ -1731,7 +1804,7 @@ func canTakeClock(op string) bool {
 	switch op {
 	case "date", "slash", "today", "yesterday", "tomorrow",
 		"rel", "orsame", "weekday", "month", "period", "week", "of", "closest", "bound",
-		"alias", "if",
+		"alias", "if", "nth", "offset",
 		"+", "-":
 		return true
 	default:

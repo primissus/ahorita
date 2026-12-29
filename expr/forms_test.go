@@ -211,3 +211,134 @@ func TestSpanInParentheses(t *testing.T) {
 		{in: "(9am to 5pm", wantErr: "expected \")\""},
 	})
 }
+
+func TestOvernightRange(t *testing.T) {
+	const reversed = "end of range is before start"
+	runForms(t, []formCase{
+		{in: "10pm to 6am, in hours", want: "8 hours"},
+		{in: "22:00 to 6:00, in hours", want: "8 hours"},
+		{in: "22:00 to 6:00, in hours", strict: true, want: "8 hours"},
+		{in: "10pm to 6am", want: "2026-11-14T22:00:00-06:00 → 2026-11-15T06:00:00-06:00"},
+		{in: "from 10pm to 6am, in hours", want: "8 hours"},
+		{in: "10pm .. 6am, in hours", want: "8 hours"},
+		{in: "hours between 10pm and 6am", want: "8 hours"},
+		{in: "hours from 10pm to 6am", want: "8 hours"},
+		{in: "10pm to 6am pst, in hours", want: "8 hours"},
+		{in: "de 10pm a 6am, en horas", want: "8 hours"},
+		{in: "10pm to 10pm, in hours", want: "0 hours"},
+		// The night of 2026-03-07 to 2026-03-08 skips an hour in New York.
+		{in: "10pm to 6am, in hours", tz: "America/New_York", now: "2026-03-07T12:00", want: "7 hours"},
+		{in: "22:00 - 6:00", want: "16h"},
+		{in: "2026-11-15 10pm to 2026-11-14 6am", wantErr: reversed},
+		{in: "friday 10pm to friday 6am", wantErr: reversed},
+		{in: "10pm to 2026-11-14 6am", wantErr: reversed},
+		{in: "friday to monday", wantErr: reversed},
+	})
+}
+
+func TestPositionInPeriod(t *testing.T) {
+	const none = "in that period"
+	runForms(t, []formCase{
+		{in: "last friday of november", want: "2026-11-27"},
+		{in: "last friday of november", strict: true, want: "2026-11-27"},
+		{in: "first monday of december", want: "2026-12-07"},
+		{in: "2nd tuesday of january 2027", want: "2027-01-12"},
+		{in: "second tuesday of january 2027", want: "2027-01-12"},
+		{in: "5th monday of november", want: "2026-11-30"},
+		{in: "5th monday of december", wantErr: "there is no 5th monday " + none},
+		{in: "last day of month", want: "2026-11-30"},
+		{in: "last day of february 2028", want: "2028-02-29"},
+		{in: "last day of last month", want: "2026-10-31"},
+		{in: "first day of next month", want: "2026-12-01"},
+		{in: "100th day of 2026", want: "2026-04-10"},
+		{in: "366th day of 2026", wantErr: "there is no 366th day " + none},
+		// 2026-11-16 is a holiday in Mexico; 2026-05-31 is a Sunday.
+		{in: "last business day of month", want: "2026-11-30"},
+		{in: "last business day of may", want: "2026-05-29"},
+		{in: "10th business day of month", want: "2026-11-13"},
+		{in: "11th business day of month", want: "2026-11-17"},
+		{in: "first business day of december", want: "2026-12-01"},
+		{in: "first monday of q1 2027", want: "2027-01-04"},
+		{in: "last friday of november 5pm", want: "2026-11-27T17:00:00-06:00"},
+		{in: "2027-02-10, last day of month", want: "2027-02-28"},
+		{in: "last day of month, december", want: "2026-12-31"},
+		{in: "last day of month, december", strict: true, wantErr: "stages are out of order"},
+		{in: "primer lunes de diciembre", want: "2026-12-07"},
+		{in: "último viernes de noviembre", want: "2026-11-27"},
+		{in: "segundo martes de enero de 2027", want: "2027-01-12"},
+		{in: "último día del mes", want: "2026-11-30"},
+		{in: "primer día del próximo mes", want: "2026-12-01"},
+		{in: "último día hábil del mes", want: "2026-11-30"},
+		{in: "first monday", wantErr: "expected \"of\""},
+		{in: "last friday of today", wantErr: "expected a period"},
+		{in: "last day of hour", wantErr: "expected a period"},
+		{in: "last friday", want: "2026-11-13"},
+	})
+}
+
+func TestOffsetFromDate(t *testing.T) {
+	runForms(t, []formCase{
+		{in: "3 days after 2026-12-25", want: "2026-12-28"},
+		{in: "2 weeks before 2026-12-25", want: "2026-12-11"},
+		{in: "2 days from now", want: "2026-11-16T14:30:00-06:00"},
+		{in: "2 days from today", want: "2026-11-16"},
+		{in: "2 hours before 2pm", want: "12:00"},
+		{in: "3 days after 2026-12-25 9am", want: "2026-12-28T09:00:00-06:00"},
+		{in: "(3 days after 2026-12-25) 9am", want: "2026-12-28T09:00:00-06:00"},
+		{in: "3 business days after 2026-12-25", want: "2026-12-30"},
+		{in: "2 days before the last friday of november", want: "2026-11-25"},
+		// A period counts from its nearer edge: last week is 2 to 8 November.
+		{in: "3 days after last week", want: "2026-11-11"},
+		{in: "3 days before last week", want: "2026-10-30"},
+		{in: "3 days after 2 weeks from now", want: "2026-12-01T14:30:00-06:00"},
+		{in: "3 days after 2026-12-25 + 1d", want: "2026-12-29"},
+		{in: "1h + (3 days after 2026-12-25)", want: "2026-12-28T01:00:00-06:00"},
+		{in: "3 días después del 25 de diciembre", want: "2026-12-28"},
+		{in: "2 semanas antes de 2026-12-25", want: "2026-12-11"},
+		{in: "2 días desde ahora", want: "2026-11-16T14:30:00-06:00"},
+		{in: "3 days after (1h * 2)", wantErr: "expected a date or time, got a duration"},
+		// Comparisons keep their meaning.
+		{in: "if today + 3 days before 2026-12-25, 1, else 2", want: "1"},
+		{in: "if 2h before 3h, 1, else 2", want: "1"},
+		{in: "if 3 days after today is tuesday, 1, else 2", want: "1"},
+
+		{in: "days since 2026-01-01", want: "317 days"},
+		{in: "days since 2026-01-01 inclusive", want: "318 days"},
+		{in: "days since 2026-01-01 to weeks", want: "45.29 weeks"},
+		{in: "how many days since 2026-01-01", want: "317 days"},
+		{in: "días desde 2026-01-01", want: "317 days"},
+		{in: "hours since 9am", want: "5.5 hours"},
+		{in: "mondays since 2026-11-01", want: "2"},
+		{in: "days since tomorrow", wantErr: "end of range is before start"},
+	})
+}
+
+func TestRollingWindow(t *testing.T) {
+	runForms(t, []formCase{
+		{in: "last 7 days", want: "2026-11-08 → 2026-11-14"},
+		{in: "past 7 days", want: "2026-11-08 → 2026-11-14"},
+		{in: "last 7 days, in days", want: "7 days"},
+		{in: "next 2 weeks", want: "2026-11-14 → 2026-11-27"},
+		{in: "next 2w", want: "2026-11-14 → 2026-11-27"},
+		{in: "last 3 months", want: "2026-08-15 → 2026-11-14"},
+		{in: "last 1 day", want: "2026-11-14 → 2026-11-14"},
+		// Saturday isn't a business day and Monday the 16th is a holiday.
+		{in: "last 5 business days", want: "2026-11-09 → 2026-11-14"},
+		{in: "next 5 business days", want: "2026-11-14 → 2026-11-23"},
+		{in: "last 5 business days", now: "2026-11-13T10:00", want: "2026-11-09 → 2026-11-13"},
+		{in: "next 5 business days", now: "2026-11-13T10:00", want: "2026-11-13 → 2026-11-20"},
+		{in: "last 24 hours", want: "2026-11-13T14:30:00-06:00 → 2026-11-14T14:30:00-06:00"},
+		{in: "today, last 2 hours", want: "2026-11-14T12:30:00-06:00 → 2026-11-14T14:30:00-06:00"},
+		{in: "2026-12-25, last 7 days", want: "2026-12-19 → 2026-12-25"},
+		{in: "last 7 days of december", want: "2026-12-25 → 2026-12-31"},
+		{in: "december, next 7 days", want: "2026-12-01 → 2026-12-07"},
+		{in: "últimos 7 días", want: "2026-11-08 → 2026-11-14"},
+		{in: "en los últimos 7 días", want: "2026-11-08 → 2026-11-14"},
+		{in: "próximas 2 semanas", want: "2026-11-14 → 2026-11-27"},
+		{in: "last 0 days", wantErr: "more than zero"},
+		{in: "2h, last 7 days", wantErr: "cannot take last of a duration"},
+		// "next 3" without a unit still takes occurrences, and "last week" is still the calendar week.
+		{in: "every monday, next 2", want: "2026-11-16\n2026-11-23"},
+		{in: "last week", want: "2026-11-02 → 2026-11-08"},
+	})
+}

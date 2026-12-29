@@ -572,21 +572,9 @@ func (ev *evaluator) evalBound(n Node, in Value) (Value, error) {
 
 	target := n.Args[0]
 	if target.Op == "unit" {
-		var anchor time.Time
-		switch in.Kind {
-		case KDate, KDateTime:
-			anchor = in.T
-		case KSpan:
-			if isEnd {
-				anchor = in.End.Add(-time.Nanosecond)
-			} else {
-				anchor = in.T
-			}
-		default:
-			return Value{}, &Error{
-				Pos: n.Pos,
-				Msg: fmt.Sprintf("cannot take %s of %s", n.Text, kindName(in.Kind)),
-			}
+		anchor, err := boundAnchor(n, in, isEnd)
+		if err != nil {
+			return Value{}, err
 		}
 		uStart, uEnd, dateUnit, err := unitBounds(target.Pos, anchor, target.Text, ev.ctx.Cfg)
 		if err != nil {
@@ -630,6 +618,162 @@ func (ev *evaluator) evalBound(n Node, in Value) (Value, error) {
 	}
 }
 
+// boundAnchor is the moment whose unit "end of month" or "last day of month" means.
+func boundAnchor(n Node, in Value, isEnd bool) (time.Time, error) {
+	switch {
+	case in.Kind == KSpan && isEnd:
+		return in.End.Add(-time.Nanosecond), nil
+	case in.Kind == KDate || in.Kind == KDateTime || in.Kind == KSpan:
+		return in.T, nil
+	default:
+		return time.Time{}, &Error{Pos: n.Pos, Msg: fmt.Sprintf("cannot take %s of %s", n.Text, kindName(in.Kind))}
+	}
+}
+
+// evalNth finds a day by its position in a period: "last friday of november".
+func (ev *evaluator) evalNth(n Node, in Value) (Value, error) {
+	what, target := n.Args[0], n.Args[1]
+	last := n.Text == "last"
+
+	var period Value
+	if target.Op == "unit" {
+		anchor, err := boundAnchor(n, in, last)
+		if err != nil {
+			return Value{}, err
+		}
+		start, end, dateUnit, err := unitBounds(target.Pos, anchor, target.Text, ev.ctx.Cfg)
+		if err != nil {
+			return Value{}, err
+		}
+		period = Value{Kind: KSpan, T: start, End: end, Days: dateUnit, Local: in.Local}
+	} else {
+		var err error
+		if period, err = ev.node(target, in); err != nil {
+			return Value{}, err
+		}
+	}
+	if period.Kind != KSpan || !period.Days {
+		return Value{}, &Error{Pos: target.Pos, Msg: "expected a period of whole days, such as a month or a year"}
+	}
+
+	left, step, day := 1, 1, period.T
+	if last {
+		step, day = -1, addDays(period.End, -1)
+	} else {
+		var err error
+		if left, err = strconv.Atoi(n.Text); err != nil || left < 1 {
+			return Value{}, &Error{Pos: n.Pos, Msg: "ordinal must be at least 1"}
+		}
+	}
+	for range daysBetween(period.T, period.End) {
+		ok := true
+		switch {
+		case what.Op == "weekday":
+			wd, err := parseWeekday(what.Pos, what.Text)
+			if err != nil {
+				return Value{}, err
+			}
+			ok = day.Weekday() == wd
+		case what.Text == "businessday":
+			var err error
+			if ok, err = isBusinessDay(day, ev.ctx); err != nil {
+				return Value{}, withErrorPos(n.Pos, err)
+			}
+		}
+		if ok {
+			left--
+		}
+		if left == 0 {
+			return Value{Kind: KDate, T: day, Local: period.Local}, nil
+		}
+		day = addDays(day, step)
+	}
+	which := n.Text
+	if !last {
+		which = printOrdinal(which)
+	}
+	return Value{}, &Error{Pos: n.Pos, Msg: fmt.Sprintf("there is no %s %s in that period", which, what)}
+}
+
+// evalWindow is the rolling window "last 7 days" or "next 2 weeks". Calendar units include
+// today; clock units run up to, or from, this moment.
+func (ev *evaluator) evalWindow(n Node, in Value) (Value, error) {
+	d, err := evalDur(n.Args[0])
+	if err != nil {
+		return Value{}, err
+	}
+	if d == (Duration{}) {
+		return Value{}, &Error{Pos: n.Pos, Msg: "the length must be more than zero"}
+	}
+	last := n.Text == "last"
+	anchor, err := boundAnchor(n, in, last)
+	if err != nil {
+		return Value{}, err
+	}
+
+	if d.Nanos != 0 {
+		switch {
+		case in.Kind == KSpan && last:
+			anchor = in.End
+		case in.TodayNow:
+			anchor = withClockOf(anchor, ctxNow(ev.ctx))
+		}
+		start, end := anchor, anchor
+		if last {
+			start, err = addDurationCtx(n.Pos, anchor, negateDuration(d), ev.ctx)
+		} else {
+			end, err = addDurationCtx(n.Pos, anchor, d, ev.ctx)
+		}
+		return Value{Kind: KSpan, T: start, End: end}, err
+	}
+
+	start := dateOnly(anchor)
+	end := addDays(start, 1)
+	switch {
+	case last:
+		start, err = addDurationCtx(n.Pos, end, negateDuration(d), ev.ctx)
+	case d.BizDays != 0: // counting starts after the given day, so start from yesterday
+		end, err = addDurationCtx(n.Pos, addDays(start, -1), d, ev.ctx)
+		end = addDays(end, 1)
+	default:
+		end, err = addDurationCtx(n.Pos, start, d, ev.ctx)
+	}
+	return Value{Kind: KSpan, T: start, End: end, Days: true, Local: in.Local}, err
+}
+
+// evalOffset is "3 days after X" or "2 weeks before X". A period counts from its nearer edge.
+func (ev *evaluator) evalOffset(n Node, in Value) (Value, error) {
+	d, err := evalDur(n.Args[0])
+	if err != nil {
+		return Value{}, err
+	}
+	anchor, err := ev.node(n.Args[1], in)
+	if err != nil {
+		return Value{}, err
+	}
+	switch anchor.Kind {
+	case KDate, KDateTime, KTime:
+	case KSpan:
+		edge := Value{Kind: KDateTime, T: anchor.T, Local: anchor.Local}
+		if n.Text == "after" {
+			edge.T = anchor.End
+		}
+		if anchor.Days {
+			edge.Kind = KDate
+			if n.Text == "after" {
+				edge.T = addDays(anchor.End, -1)
+			}
+		}
+		anchor = edge
+	default:
+		return Value{}, &Error{Pos: n.Args[1].Pos, Msg: fmt.Sprintf("expected a date or time, got %s", kindName(anchor.Kind))}
+	}
+	if n.Text == "before" {
+		d = negateDuration(d)
+	}
+	return shiftValueByDur(n.Pos, anchor, d, ev.ctx, false)
+}
+
 func resolvePoint(ev *evaluator, pos int, v Value, fallbackDate time.Time) (time.Time, error) {
 	switch v.Kind {
 	case KDate, KDateTime:
@@ -655,7 +799,17 @@ func (ev *evaluator) todayStart() time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, ev.loc)
 }
 
-func resolveSpanBounds(ev *evaluator, pos int, fromVal, toVal Value) (start, end time.Time, bothDates bool, local bool, err error) {
+// isBareClock reports whether an end of a range is a time of day without a date, like "10pm" or "10pm pst".
+func isBareClock(n Node, v Value) bool {
+	for (n.Op == "interpret" || n.Op == "inzone") && len(n.Args) == 2 {
+		n = n.Args[0]
+	}
+	return n.Op == "clock" || v.Kind == KTime
+}
+
+// resolveSpanBounds returns the two ends of a range. With bareClocks, an end earlier than the
+// start is on the next day: "10pm to 6am".
+func resolveSpanBounds(ev *evaluator, pos int, fromVal, toVal Value, bareClocks bool) (start, end time.Time, bothDates bool, local bool, err error) {
 	fromIsDate := fromVal.Kind == KDate || (fromVal.Kind == KSpan && fromVal.Days)
 	toIsDate := toVal.Kind == KDate || (toVal.Kind == KSpan && toVal.Days)
 	if fromIsDate && toIsDate {
@@ -679,6 +833,9 @@ func resolveSpanBounds(ev *evaluator, pos int, fromVal, toVal Value) (start, end
 	if err != nil {
 		return time.Time{}, time.Time{}, false, false, err
 	}
+	if bareClocks && end.Before(start) {
+		end = addDays(end, 1)
+	}
 	if end.Before(start) {
 		return time.Time{}, time.Time{}, false, false, &Error{Pos: pos, Msg: "end of range is before start"}
 	}
@@ -697,7 +854,7 @@ func (ev *evaluator) evalSpan(n Node, in Value) (Value, error) {
 	if err != nil {
 		return Value{}, err
 	}
-	start, end, bothDates, local, err := resolveSpanBounds(ev, n.Pos, fromVal, toVal)
+	start, end, bothDates, local, err := resolveSpanBounds(ev, n.Pos, fromVal, toVal, isBareClock(n.Args[0], fromVal) && isBareClock(n.Args[1], toVal))
 	if err != nil {
 		return Value{}, err
 	}
@@ -937,18 +1094,28 @@ func (ev *evaluator) evalCount(n Node, in Value, explicitInclusive bool) (Value,
 	}
 	var fromVal, toVal Value
 	var err error
-	if n.Args[1].Op == "default_from" {
+	// The missing end is today for dates, and now for times or clock units.
+	present := func(other Value) Value {
+		isSubDay := n.Args[0].Op == "unit" && (n.Args[0].Text == "hour" || n.Args[0].Text == "minute" || n.Args[0].Text == "second" || n.Args[0].Text == "millisecond")
+		if isSubDay || other.Kind == KDateTime || other.Kind == KTime || (other.Kind == KSpan && !other.Days) {
+			return Value{Kind: KDateTime, T: ev.ctx.Now.In(ev.loc), Local: false}
+		}
+		return Value{Kind: KDate, T: ev.todayStart(), Local: true}
+	}
+	switch {
+	case n.Args[1].Op == "default_from":
 		toVal, err = ev.node(n.Args[2], in)
 		if err != nil {
 			return Value{}, err
 		}
-		isSubDay := n.Args[0].Op == "unit" && (n.Args[0].Text == "hour" || n.Args[0].Text == "minute" || n.Args[0].Text == "second" || n.Args[0].Text == "millisecond")
-		if isSubDay || toVal.Kind == KDateTime || toVal.Kind == KTime || (toVal.Kind == KSpan && !toVal.Days) {
-			fromVal = Value{Kind: KDateTime, T: ev.ctx.Now.In(ev.loc), Local: false}
-		} else {
-			fromVal = Value{Kind: KDate, T: ev.todayStart(), Local: true}
+		fromVal = present(toVal)
+	case n.Text == "since":
+		fromVal, err = ev.node(n.Args[1], in)
+		if err != nil {
+			return Value{}, err
 		}
-	} else {
+		toVal = present(fromVal)
+	default:
 		fromVal, err = ev.node(n.Args[1], in)
 		if err != nil {
 			return Value{}, err
@@ -958,7 +1125,7 @@ func (ev *evaluator) evalCount(n Node, in Value, explicitInclusive bool) (Value,
 			return Value{}, err
 		}
 	}
-	start, end, _, _, err := resolveSpanBounds(ev, n.Pos, fromVal, toVal)
+	start, end, _, _, err := resolveSpanBounds(ev, n.Pos, fromVal, toVal, isBareClock(n.Args[1], fromVal) && isBareClock(n.Args[2], toVal))
 	if err != nil {
 		return Value{}, err
 	}
