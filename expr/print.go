@@ -37,8 +37,14 @@ func (n Node) String() string {
 		}
 		parts := make([]string, 1, 1+len(n.Args))
 		parts[0] = "every"
-		for _, arg := range n.Args {
+		for i, arg := range n.Args {
+			if i > 0 && arg.Op == "weekday" && n.Args[i-1].Op == "weekday" {
+				parts = append(parts, "and")
+			}
 			parts = append(parts, arg.String())
+			if arg.Op == "unit" && i > 0 && n.Args[i-1].Op == "key" && n.Args[i-1].Text == "last" {
+				parts = append(parts, "of month")
+			}
 		}
 		return strings.Join(parts, " ")
 	case "input":
@@ -193,6 +199,8 @@ func (n Node) String() string {
 			return "starting"
 		}
 		return "starting " + n.Args[0].String()
+	case "until":
+		return "until " + n.Args[0].String()
 	case "span":
 		if len(n.Args) < 2 {
 			return ".."

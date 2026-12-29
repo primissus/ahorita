@@ -261,6 +261,11 @@ every month 15th
 every weekday 2nd
 every day-year 2nd
 every 2nd monday
+every monday and wednesday
+every last friday
+every last day of month
+every monday until 2026-12-07
+every 2 weeks starting 2026-12-01
 every year aug 20
 …, next <n>
 …, to cron
@@ -271,7 +276,7 @@ cron "0 9 * * 5-7"       → 7 is Sunday, like 0
 …, explain
 cron "*/15 9-17 * * 1-5", explain  → Every 15 minutes, from 09:00 through 17:59, Monday through Friday
 ```
-By default `every …` and `cron "…"` list the next 5 occurrences; `next N` takes 1–1000. A schedule that never runs (`cron "0 0 30 2 *"`) is an error. Export directly to a file with `ahorita -o standup.ics 'every monday 9am, to ics'`.
+By default `every …` and `cron "…"` list the next 5 occurrences; `next N` takes 1–1000. A schedule that never runs (`cron "0 0 30 2 *"`) is an error. `until` includes its last day. Cron can't hold a start date, an end date, "last friday" or "last day of month", so `to cron` is an error for those; `to ics` keeps them. Export directly to a file with `ahorita -o standup.ics 'every monday 9am, to ics'`.
 
 **Timezones**
 ```
@@ -322,6 +327,7 @@ fin del día
 último viernes de noviembre
 3 días después de 2026-12-25
 últimos 7 días
+cada lunes y miércoles hasta 2026-11-23
 si hoy es viernes, hoy, sino lunes
 ```
 

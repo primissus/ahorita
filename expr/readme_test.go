@@ -136,6 +136,11 @@ var readmeCases = []readmeCase{
 		input: "every 2nd monday",
 		want:  "2026-12-14\n2027-01-11\n2027-02-08\n2027-03-08\n2027-04-12",
 	},
+	{line: "every monday and wednesday", input: "every monday and wednesday, next 2", want: "2026-11-16\n2026-11-18"},
+	{line: "every last friday", input: "every last friday, next 2", want: "2026-11-27\n2026-12-25"},
+	{line: "every last day of month", input: "every last day of month, next 2", want: "2026-11-30\n2026-12-31"},
+	{line: "every monday until 2026-12-07", input: "every monday until 2026-12-07", want: "2026-11-16\n2026-11-23\n2026-11-30\n2026-12-07"},
+	{line: "every 2 weeks starting 2026-12-01", input: "every 2 weeks starting 2026-12-01, next 2", want: "2026-12-01\n2026-12-15"},
 	{
 		line:  "every year aug 20",
 		input: "every year aug 20",
@@ -233,6 +238,7 @@ var readmeCases = []readmeCase{
 	{line: "último viernes de noviembre", input: "último viernes de noviembre", want: "2026-11-27"},
 	{line: "3 días después de 2026-12-25", input: "3 días después de 2026-12-25", want: "2026-12-28"},
 	{line: "últimos 7 días", input: "últimos 7 días", want: "2026-11-08 → 2026-11-14"},
+	{line: "cada lunes y miércoles hasta 2026-11-23", input: "cada lunes y miércoles hasta 2026-11-23", want: "2026-11-16\n2026-11-18\n2026-11-23"},
 	// Saturday 2026-11-14 is not Friday, so takes the "sino lunes" branch -> 2026-11-09.
 	{line: "si hoy es viernes, hoy, sino lunes", input: "si hoy es viernes, hoy, sino lunes", want: "2026-11-09"},
 }

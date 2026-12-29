@@ -188,6 +188,15 @@ func TestCases(t *testing.T) {
 		{id: "129", input: "past 7 days", want: "2026-11-08 → 2026-11-14"},
 		{id: "130", input: "next 2 weeks", want: "2026-11-14 → 2026-11-27"},
 		{id: "131", input: "últimos 7 días", want: "2026-11-08 → 2026-11-14"},
+		{id: "132", input: "every monday and wednesday, next 3", want: "2026-11-16\n2026-11-18\n2026-11-23"},
+		{id: "133", input: "every monday, wednesday and friday, next 4", want: "2026-11-16\n2026-11-18\n2026-11-20\n2026-11-23"},
+		{id: "134", input: "every monday and wednesday 9am, to cron", want: "0 9 * * 1,3"},
+		{id: "135", input: "every last friday, next 3", want: "2026-11-27\n2026-12-25\n2027-01-29"},
+		{id: "136", input: "every last day of month, next 4", want: "2026-11-30\n2026-12-31\n2027-01-31\n2027-02-28"},
+		{id: "137", input: "every last day of month, to cron", wantErr: "cron can't express the last day of the month"},
+		{id: "138", input: "every monday until 2026-12-07", want: "2026-11-16\n2026-11-23\n2026-11-30\n2026-12-07"},
+		{id: "139", input: "every 2 weeks starting 2026-12-01, next 2", want: "2026-12-01\n2026-12-15"},
+		{id: "140", input: "cada lunes empezando 2026-12-01 hasta 2026-12-14", want: "2026-12-07\n2026-12-14"},
 	}
 
 	for _, tc := range cases {

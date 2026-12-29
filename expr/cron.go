@@ -166,6 +166,14 @@ func rruleToCron(pos int, in Value, strict bool) (string, error) {
 	}
 	opt := rule.Options
 	orig := rule.OrigOptions
+	switch {
+	case !orig.Until.IsZero():
+		return "", &Error{Pos: pos, Msg: "cron can't express an end date"}
+	case in.StartsLater:
+		return "", &Error{Pos: pos, Msg: "cron can't express a start date"}
+	case len(orig.Bymonthday) > 0 && orig.Bymonthday[0] < 0:
+		return "", &Error{Pos: pos, Msg: "cron can't express the last day of the month"}
+	}
 
 	interval := orig.Interval
 	if interval == 0 {

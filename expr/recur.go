@@ -136,19 +136,112 @@ func requireRun(pos int, v Value) (Value, error) {
 	return v, nil
 }
 
+// recurBound evaluates the date of "starting X" or "until X" and opens the recurrence it applies to.
+func (ev *evaluator) recurBound(n Node, in Value) (Value, rrule.ROption, error) {
+	if in.Kind != KRecurrence || strings.HasPrefix(in.Str, "CRON ") {
+		return Value{}, rrule.ROption{}, &Error{Pos: n.Pos, Msg: fmt.Sprintf("%q needs an \"every …\" schedule before it", n.Op)}
+	}
+	rule, _, err := parseRecurrenceRRule(in)
+	if err != nil {
+		return Value{}, rrule.ROption{}, &Error{Pos: n.Pos, Msg: fmt.Sprintf("invalid recurrence: %v", err)}
+	}
+	// The date is relative to now, not to the schedule: "until friday".
+	v, err := ev.node(n.Args[0], Value{Kind: KDateTime, T: ev.ctx.Now.In(ev.loc), Local: true})
+	if err != nil {
+		return Value{}, rrule.ROption{}, err
+	}
+	if v.Kind != KDate && v.Kind != KDateTime && v.Kind != KSpan {
+		return Value{}, rrule.ROption{}, &Error{Pos: n.Args[0].Pos, Msg: fmt.Sprintf("%q needs a date, got %s", n.Op, kindName(v.Kind))}
+	}
+	return v, rule.OrigOptions, nil
+}
+
+func finishRecurBound(n Node, in Value, opt rrule.ROption) (Value, error) {
+	rule, err := rrule.NewRRule(opt)
+	if err != nil {
+		return Value{}, &Error{Pos: n.Pos, Msg: fmt.Sprintf("invalid recurrence: %v", err)}
+	}
+	in.Str = rule.String()
+	return requireRun(n.Pos, in)
+}
+
+// evalUntil ends a recurrence. A date or period counts through its last day.
+func (ev *evaluator) evalUntil(n Node, in Value) (Value, error) {
+	v, opt, err := ev.recurBound(n, in)
+	if err != nil {
+		return Value{}, err
+	}
+	switch v.Kind {
+	case KDate:
+		opt.Until = addDays(v.T, 1).Add(-time.Second)
+	case KSpan:
+		opt.Until = v.End.Add(-time.Second)
+	default:
+		opt.Until = v.T
+	}
+	return finishRecurBound(n, in, opt)
+}
+
+// evalRecurStarting moves the first possible occurrence of a recurrence, which also sets what
+// "every 2 weeks" counts from.
+func (ev *evaluator) evalRecurStarting(n Node, in Value) (Value, error) {
+	v, opt, err := ev.recurBound(n, in)
+	if err != nil {
+		return Value{}, err
+	}
+	start := v.T
+	switch {
+	case v.Kind == KDateTime:
+		if in.Days { // the start gives the time the schedule doesn't have
+			opt.Byhour, opt.Byminute, opt.Bysecond = []int{start.Hour()}, []int{start.Minute()}, []int{start.Second()}
+			in.Days = false
+		}
+	case len(opt.Byhour) > 0:
+		y, m, d := start.Date()
+		start = time.Date(y, m, d, opt.Byhour[0], opt.Byminute[0], opt.Bysecond[0], 0, start.Location())
+	}
+	in.StartsLater = start.After(in.T)
+	opt.Dtstart = skipToNow(start, in.T, opt)
+	return finishRecurBound(n, in, opt)
+}
+
+// skipToNow moves a past start forward by whole intervals, so that "every minute, starting 2000"
+// doesn't walk through millions of past occurrences.
+func skipToNow(start, now time.Time, opt rrule.ROption) time.Time {
+	interval := max(opt.Interval, 1)
+	switch opt.Freq {
+	case rrule.DAILY:
+		if days := daysBetween(start, now); days > interval {
+			return addDays(start, days/interval*interval-interval)
+		}
+	case rrule.HOURLY, rrule.MINUTELY:
+		step := int64(interval) * 60
+		if opt.Freq == rrule.HOURLY {
+			step *= 60
+		}
+		if gone := now.Unix() - start.Unix(); gone > step {
+			return time.Unix(start.Unix()+gone/step*step, 0).In(start.Location())
+		}
+	}
+	return start
+}
+
 func fillEveryOption(args []Node, weekStart time.Weekday, opt *rrule.ROption) error {
-	switch len(args) {
-	case 1:
-		a := args[0]
-		switch a.Op {
-		case "weekday":
+	if args[0].Op == "weekday" {
+		opt.Freq = rrule.WEEKLY
+		for _, a := range args {
 			wd, ok := rruleWeekdayFromKey(a.Text)
 			if !ok {
 				return &Error{Pos: a.Pos, Msg: fmt.Sprintf("unknown weekday %q", a.Text)}
 			}
-			opt.Freq = rrule.WEEKLY
-			opt.Byweekday = []rrule.Weekday{wd}
-			return nil
+			opt.Byweekday = append(opt.Byweekday, wd)
+		}
+		return nil
+	}
+	switch len(args) {
+	case 1:
+		a := args[0]
+		switch a.Op {
 		case "unit":
 			freq, ok := everyFreqFromUnit(a.Text)
 			if !ok {
@@ -206,6 +299,20 @@ func fillEveryOption(args []Node, weekStart time.Weekday, opt *rrule.ROption) er
 			}
 			opt.Freq = rrule.YEARLY
 			opt.Byyearday = []int{ord}
+			return nil
+
+		case a.Op == "key" && a.Text == "last" && b.Op == "unit":
+			opt.Freq = rrule.MONTHLY
+			opt.Bymonthday = []int{-1}
+			return nil
+
+		case a.Op == "key" && a.Text == "last" && b.Op == "weekday":
+			wd, ok := rruleWeekdayFromKey(b.Text)
+			if !ok {
+				return &Error{Pos: b.Pos, Msg: fmt.Sprintf("unknown weekday %q", b.Text)}
+			}
+			opt.Freq = rrule.MONTHLY
+			opt.Byweekday = []rrule.Weekday{wd.Nth(-1)}
 			return nil
 
 		case a.Op == "ord" && b.Op == "weekday":
@@ -382,12 +489,13 @@ func convertRecurrenceToZone(pos int, v Value, targetLoc *time.Location) (Value,
 		}
 		note := joinNotes(v.Note, buildCronZoneNote(srcLoc, targetLoc, v.T.Year(), 0, nil, nil))
 		return Value{
-			Kind: KRecurrence,
-			T:    v.T.In(targetLoc),
-			Days: false,
-			Str:  newRule.String(),
-			Note: note,
-			Lang: v.Lang,
+			StartsLater: v.StartsLater,
+			Kind:        KRecurrence,
+			T:           v.T.In(targetLoc),
+			Days:        false,
+			Str:         newRule.String(),
+			Note:        note,
+			Lang:        v.Lang,
 		}, nil
 	}
 
@@ -462,12 +570,13 @@ func convertRecurrenceToZone(pos int, v Value, targetLoc *time.Location) (Value,
 	}
 	note := joinNotes(v.Note, buildCronZoneNote(srcLoc, targetLoc, v.T.Year(), dayDelta, origWDs, newWDs))
 	return Value{
-		Kind: KRecurrence,
-		T:    v.T.In(targetLoc),
-		Days: false,
-		Str:  newRule.String(),
-		Note: note,
-		Lang: v.Lang,
+		StartsLater: v.StartsLater,
+		Kind:        KRecurrence,
+		T:           v.T.In(targetLoc),
+		Days:        false,
+		Str:         newRule.String(),
+		Note:        note,
+		Lang:        v.Lang,
 	}, nil
 }
 
@@ -498,11 +607,12 @@ func interpretRecurrenceInZone(pos int, v Value, targetLoc *time.Location, ev *e
 		return Value{}, &Error{Pos: pos, Msg: fmt.Sprintf("invalid recurrence: %v", err)}
 	}
 	return Value{
-		Kind: KRecurrence,
-		T:    ev.ctx.Now.In(targetLoc),
-		Days: v.Days,
-		Str:  newRule.String(),
-		Note: v.Note,
-		Lang: v.Lang,
+		Kind:        KRecurrence,
+		T:           ev.ctx.Now.In(targetLoc),
+		Days:        v.Days,
+		StartsLater: v.StartsLater,
+		Str:         newRule.String(),
+		Note:        v.Note,
+		Lang:        v.Lang,
 	}, nil
 }

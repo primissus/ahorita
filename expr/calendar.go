@@ -44,7 +44,14 @@ func (ev *evaluator) evalToICS(pos int, in Value) (Value, error) {
 		} else {
 			dtstartLine = formatICSDatetimeProp("DTSTART", first.T)
 		}
-		rruleStr := rule.OrigOptions.RRuleString()
+		opt := rule.OrigOptions
+		until := ""
+		if in.Days && !opt.Until.IsZero() {
+			// RFC 5545: UNTIL is a DATE when DTSTART is one.
+			until = ";UNTIL=" + opt.Until.In(in.T.Location()).Format("20060102")
+			opt.Until = time.Time{}
+		}
+		rruleStr := opt.RRuleString() + until
 		rruleLine = "RRULE:" + rruleStr
 		ruleHashKey = rruleStr
 

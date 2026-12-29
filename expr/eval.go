@@ -640,7 +640,13 @@ func (ev *evaluator) evalNode(n Node, in Value) (Value, error) {
 		return ev.evalHolidays(n, in)
 
 	case "starting":
+		if in.Kind == KRecurrence {
+			return ev.evalRecurStarting(n, in)
+		}
 		return ev.evalStarting(n, in)
+
+	case "until":
+		return ev.evalUntil(n, in)
 
 	case "every":
 		return ev.evalEvery(n)

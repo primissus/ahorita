@@ -32,21 +32,22 @@ type Duration struct {
 
 // Value is the unified result type returned by the evaluator.
 type Value struct {
-	Kind      Kind
-	T         time.Time // KDate: 00:00 in its zone. KDateTime. KTime: on ctx's today. KSpan: start. KDur with ends: the earlier end.
-	End       time.Time // KSpan: exclusive end. KDur with ends: the later end.
-	D         Duration  // KDur; also the length a `during` span was built from
-	N         float64   // KNumber
-	Unit      string    // original unit of a single-unit duration, or unit of a converted/counted number
-	Precision int       // decimal places plus one; zero uses the default
-	Days      bool      // KSpan: made of whole days (or KDur with ends: both ends were dates)
-	HasEnds   bool      // KDur: T and End are set (from a - b)
-	Local     bool      // typed without a zone, so @ / in may still reinterpret it
-	TodayNow  bool      // KDate counted from "today"; adding clock units starts at ctx.Now's time of day
-	Items     []Value   // KList
-	Str       string    // KText, KRecurrence
-	Note      string    // non-fatal warning (e.g. cron weekday/DST shift across zones)
-	Lang      Lang      // language of the input; set by Eval on the final value
+	Kind        Kind
+	T           time.Time // KDate: 00:00 in its zone. KDateTime. KTime: on ctx's today. KSpan: start. KDur with ends: the earlier end.
+	End         time.Time // KSpan: exclusive end. KDur with ends: the later end.
+	D           Duration  // KDur; also the length a `during` span was built from
+	N           float64   // KNumber
+	Unit        string    // original unit of a single-unit duration, or unit of a converted/counted number
+	Precision   int       // decimal places plus one; zero uses the default
+	Days        bool      // KSpan: made of whole days (or KDur with ends: both ends were dates)
+	HasEnds     bool      // KDur: T and End are set (from a - b)
+	Local       bool      // typed without a zone, so @ / in may still reinterpret it
+	TodayNow    bool      // KDate counted from "today"; adding clock units starts at ctx.Now's time of day
+	StartsLater bool      // KRecurrence: "starting" gave a date after now, which cron can't express
+	Items       []Value   // KList
+	Str         string    // KText, KRecurrence
+	Note        string    // non-fatal warning (e.g. cron weekday/DST shift across zones)
+	Lang        Lang      // language of the input; set by Eval on the final value
 }
 
 // String returns the plain ISO rendering of the value.

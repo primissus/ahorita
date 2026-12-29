@@ -342,3 +342,97 @@ func TestRollingWindow(t *testing.T) {
 		{in: "last week", want: "2026-11-02 → 2026-11-08"},
 	})
 }
+
+func TestRecurrenceLists(t *testing.T) {
+	runForms(t, []formCase{
+		{in: "every monday and wednesday, next 3", want: "2026-11-16\n2026-11-18\n2026-11-23"},
+		{in: "every monday, wednesday and friday, next 4", want: "2026-11-16\n2026-11-18\n2026-11-20\n2026-11-23"},
+		{in: "every monday, wednesday, and friday 9am, next 1", want: "2026-11-16T09:00:00-06:00"},
+		{in: "every monday and wednesday 9am, to cron", want: "0 9 * * 1,3"},
+		{in: "every monday and wednesday 9am, explain", want: "At 09:00 on Monday and Wednesday"},
+		{in: "cada lunes y miércoles, next 2", want: "2026-11-16\n2026-11-18"},
+		{in: "cada lunes, miércoles y viernes, next 3", want: "2026-11-16\n2026-11-18\n2026-11-20"},
+		// Without "and" the comma is still the pipe.
+		{in: "every monday, friday", wantErr: "cannot get a date from a recurrence"},
+
+		{in: "every last friday, next 3", want: "2026-11-27\n2026-12-25\n2027-01-29"},
+		{in: "every last friday of month 5pm, next 1", want: "2026-11-27T17:00:00-06:00"},
+		{in: "every last day of month, next 4", want: "2026-11-30\n2026-12-31\n2027-01-31\n2027-02-28"},
+		{in: "cada último viernes, next 2", want: "2026-11-27\n2026-12-25"},
+		{in: "cada último día del mes, next 2", want: "2026-11-30\n2026-12-31"},
+		{in: "every last friday, to cron", wantErr: "cannot express Nth weekday of month"},
+		{in: "every last day of month, to cron", wantErr: "cron can't express the last day of the month"},
+		{in: "every last day", wantErr: "invalid every schedule"},
+	})
+}
+
+func TestRecurrenceBounds(t *testing.T) {
+	runForms(t, []formCase{
+		// The last day counts, with or without a time of day.
+		{in: "every monday until 2026-12-07", want: "2026-11-16\n2026-11-23\n2026-11-30\n2026-12-07"},
+		{in: "every monday 9am, until 2026-11-23", want: "2026-11-16T09:00:00-06:00\n2026-11-23T09:00:00-06:00"},
+		{in: "every monday 9am until 2026-11-23 8am", want: "2026-11-16T09:00:00-06:00"},
+		{in: "every friday until november 2026", want: "2026-11-20\n2026-11-27"},
+		{in: "cada lunes hasta 2026-11-23", want: "2026-11-16\n2026-11-23"},
+		{in: "(every monday until 2026-12-07), next 1", want: "2026-11-16"},
+		{in: "every 2 weeks starting 2026-12-01, next 2", want: "2026-12-01\n2026-12-15"},
+		// 2026-11-02 plus two weeks is 2026-11-16.
+		{in: "every 2 weeks starting 2026-11-02, next 2", want: "2026-11-16\n2026-11-30"},
+		{in: "every 3 days starting 2026-11-01, next 2", want: "2026-11-16\n2026-11-19"},
+		{in: "every 2 days starting 2026-12-01 9am, next 2", want: "2026-12-01T09:00:00-06:00\n2026-12-03T09:00:00-06:00"},
+		{in: "every monday starting 2026-12-01 until 2026-12-14", want: "2026-12-07\n2026-12-14"},
+		{in: "cada 2 semanas a partir del 2026-12-01, next 1", want: "2026-12-01"},
+		{in: "cada lunes empezando 2026-12-01 hasta 2026-12-14", want: "2026-12-07\n2026-12-14"},
+		// A start long ago must not walk through every past minute.
+		{in: "every minute starting 2000-01-01, next 1", want: "2026-11-14T14:31:00-06:00"},
+		{in: "every 7 minutes starting 2026-11-14 14:00, next 2", want: "2026-11-14T14:35:00-06:00\n2026-11-14T14:42:00-06:00"},
+
+		{in: "every monday until 2026-12-07, to cron", wantErr: "cron can't express an end date"},
+		{in: "every monday starting 2026-12-01, to cron", wantErr: "cron can't express a start date"},
+		{in: "every monday starting 2026-12-01, to UTC, to cron", wantErr: "cron can't express a start date"},
+		{in: "every monday starting 2026-01-01, to cron", want: "0 0 * * 1"},
+		{in: "every monday until yesterday", wantErr: "this schedule never runs"},
+		{in: "every monday starting 2026-12-01 until 2026-12-06", wantErr: "this schedule never runs"},
+		{in: "every monday until 5pm", wantErr: "\"until\" needs a date, got a time"},
+		{in: `cron "0 9 * * 1", until 2026-12-31`, wantErr: "needs an \"every …\" schedule"},
+		{in: "now, until 2026-12-31", wantErr: "needs an \"every …\" schedule"},
+		{in: "every monday to UTC, next 1", want: "2026-11-16T06:00:00Z"},
+		{in: "during 6 weeks starting monday", want: "2026-11-09 → 2026-12-20"},
+	})
+}
+
+func TestRecurrenceICS(t *testing.T) {
+	ctx := refCtx(t)
+	tests := []struct{ in, start, rule string }{
+		{"every monday and wednesday, to ics", "DTSTART;VALUE=DATE:20261116", "RRULE:FREQ=WEEKLY;BYDAY=MO,WE"},
+		{"every last friday, to ics", "DTSTART;VALUE=DATE:20261127", "RRULE:FREQ=MONTHLY;BYDAY=-1FR"},
+		{"every last day of month, to ics", "DTSTART;VALUE=DATE:20261130", "RRULE:FREQ=MONTHLY;BYMONTHDAY=-1"},
+		{"every monday starting 2026-12-01, to ics", "DTSTART;VALUE=DATE:20261207", "RRULE:FREQ=WEEKLY;BYDAY=MO"},
+		// RFC 5545: UNTIL has the type of DTSTART, and is in UTC when DTSTART has a zone.
+		{"every monday until 2026-12-07, to ics", "DTSTART;VALUE=DATE:20261116", "RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261207"},
+		{"every monday 9am until 2026-12-07, to ics", "DTSTART;TZID=America/Mexico_City:20261116T090000",
+			"RRULE:FREQ=WEEKLY;UNTIL=20261208T055959Z;BYDAY=MO;BYHOUR=9;BYMINUTE=0;BYSECOND=0"},
+	}
+	for _, tc := range tests {
+		v, err := Eval(tc.in, ctx)
+		if err != nil {
+			t.Errorf("Eval(%q): %v", tc.in, err)
+			continue
+		}
+		for _, line := range []string{tc.start, tc.rule} {
+			if !strings.Contains(v.Str, "\r\n"+line+"\r\n") {
+				t.Errorf("Eval(%q) has no line %q:\n%s", tc.in, line, v.Str)
+			}
+		}
+	}
+
+	// The exported end date reads back as a days-off calendar.
+	v, err := Eval("every monday until 2026-12-07, to ics", ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	days, err := DaysFromICS(v.Str, ctx.Now, ctx.Now.AddDate(1, 0, 0))
+	if err != nil || len(days) != 4 {
+		t.Errorf("DaysFromICS = %d days (%v), want 4", len(days), err)
+	}
+}

@@ -20,7 +20,7 @@ Grammar of ahorita expressions (canonical English keys after Lex + Normalize):
 	             | zone                     (* bare zone stage *)
 	             | span-expr ;
 
-	to-stage     = "to" ( unit | to-key | zone ) ;
+	to-stage     = "to" ( unit | to-key | zone | add-expr ) ;  (* with a value: "every monday until X" *)
 
 	span-expr    = add-expr [ ".." add-expr ] ;
 	add-expr     = ( mul-expr | offset ) { ( "+" | "-" ) mul-expr } ;
@@ -113,6 +113,7 @@ AST Node Op table (contract with the evaluator):
 	during        | -                       | dur
 	holidays      | 2-letter code or ""     | [year]
 	starting      | -                       | value
+	until         | -                       | value
 	every         | -                       | schedule parts (num, unit, weekday, key, ord, month, clock)
 	cron          | 5 cron fields           | -
 	take          | count                   | -
@@ -367,19 +368,23 @@ func parsePipeline(origInput, exprText string, posOffset int, lang Lang, aliases
 }
 
 // moreStages consumes a stage separator, if there is one, and reports whether another stage follows.
-// "to" and "in <unit>" start a stage without a separator.
+// "to", "until", "starting" and "in <unit>" start a stage without a separator.
 func (p *parser) moreStages() bool {
 	tok := p.cur()
 	if tok.Kind == Op && (tok.Text == "," || tok.Text == "|") {
 		p.next()
 		return true
 	}
-	return tok.Kind == Word && (tok.Key == "to" || (tok.Key == "in" && p.startsInUnit()))
+	return tok.Kind == Word && (tok.Key == "to" || tok.Key == "starting" || (tok.Key == "in" && p.startsInUnit()))
 }
 
 // rangeTail turns "A to B" into a span like "from A to B" when B is a value, not a unit, keyword or zone.
 func (p *parser) rangeTail(from Node) (Node, error) {
 	if p.cur().Kind != Word || p.cur().Key != "to" {
+		return from, nil
+	}
+	switch from.Op {
+	case "every", "cron", "starting", "until": // "every monday until X" is a stage of its own
 		return from, nil
 	}
 	save := p.pos
@@ -499,6 +504,13 @@ func (p *parser) parseToStage() (Node, error) {
 	next := p.cur()
 	if next.Kind == EOF {
 		return Node{}, p.unexpectedErr(next, "a unit", "a timezone")
+	}
+	if p.startsRangeEnd() {
+		val, err := p.parseExpr(bpAdd)
+		if err != nil {
+			return Node{}, err
+		}
+		return Node{Op: "until", Pos: toTok.Pos, Args: []Node{val}}, nil
 	}
 	if next.Kind == Illegal || (next.Kind == Op && (next.Text == "(" || next.Text == ")")) {
 		return Node{}, p.unexpectedErr(next)
@@ -1941,11 +1953,28 @@ func (p *parser) parseEvery() (Node, error) {
 			return Node{}, p.everyErr(wdTok.Pos)
 		}
 		p.next()
+		p.skipOfMonth()
 		args = []Node{ordNode, {Op: "weekday", Pos: wdTok.Pos, Text: wdTok.Key}}
 
-	case tok.Kind == Word && isWeekdayKey(tok.Key):
+	case tok.Kind == Word && tok.Key == "last":
 		p.next()
-		args = []Node{{Op: "weekday", Pos: tok.Pos, Text: tok.Key}}
+		last := Node{Op: "key", Pos: tok.Pos, Text: "last"}
+		what := p.next()
+		switch {
+		case what.Kind == Word && isWeekdayKey(what.Key):
+			p.skipOfMonth()
+			args = []Node{last, {Op: "weekday", Pos: what.Pos, Text: what.Key}}
+		case what.Kind == Word && what.Key == "day" && p.skipOfMonth():
+			args = []Node{last, {Op: "unit", Pos: what.Pos, Text: "day"}}
+		default:
+			return Node{}, p.everyErr(what.Pos)
+		}
+
+	case tok.Kind == Word && isWeekdayKey(tok.Key):
+		for more := true; more; more = p.nextListedWeekday() {
+			wd := p.next()
+			args = append(args, Node{Op: "weekday", Pos: wd.Pos, Text: wd.Key})
+		}
 
 	case tok.Kind == Word && tok.Key == "weekdaykw":
 		p.next()
@@ -2012,6 +2041,41 @@ func (p *parser) parseEvery() (Node, error) {
 	}
 
 	return Node{Op: "every", Pos: everyTok.Pos, Args: args}, nil
+}
+
+// skipOfMonth consumes "of month" and reports whether it was there.
+func (p *parser) skipOfMonth() bool {
+	of, month := p.cur(), p.peek(1)
+	if of.Kind != Word || of.Key != "of" || month.Kind != Word || month.Key != "month" {
+		return false
+	}
+	p.next()
+	p.next()
+	return true
+}
+
+// nextListedWeekday moves to the next weekday of "monday, wednesday and friday". The comma
+// is also the pipe, so it only joins weekdays when the list ends with "and".
+func (p *parser) nextListedWeekday() bool {
+	isWeekday := func(i int) bool { return p.peek(i).Kind == Word && isWeekdayKey(p.peek(i).Key) }
+	isAnd := func(i int) bool { return p.peek(i).Kind == Word && p.peek(i).Key == "and" }
+	isComma := func(i int) bool { return p.peek(i).Kind == Op && p.peek(i).Text == "," }
+
+	end := 0
+	for isComma(end) && isWeekday(end+1) {
+		end += 2
+	}
+	last := end
+	if isComma(last) {
+		last++
+	}
+	if !isAnd(last) || !isWeekday(last+1) {
+		return false
+	}
+	for !isWeekday(0) {
+		p.next()
+	}
+	return true
 }
 
 func (p *parser) everyErr(pos int) error {
