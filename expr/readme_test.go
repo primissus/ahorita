@@ -21,7 +21,7 @@ var readmeCases = []readmeCase{
 	// Arithmetic
 	{line: "today", input: "today", want: "2026-11-14"},
 	{line: "now - 1d", input: "now - 1d", want: "2026-11-13T14:30:00-06:00"},
-	{line: "today + 3 days", input: "today + 3 days", want: "2026-11-17T14:30:00-06:00"},
+	{line: "today + 3 days           → stays a date (now + 3 days keeps the time)", input: "today + 3 days", want: "2026-11-17"},
 	{line: "2026-06-02 + 2d", input: "2026-06-02 + 2d", want: "2026-06-04"},
 	// Subtracting 1h from a bare date promotes it to midnight 00:00:00 first.
 	{line: "2026-06-02 - 1h", input: "2026-06-02 - 1h", want: "2026-06-01T23:00:00-06:00"},
@@ -33,7 +33,7 @@ var readmeCases = []readmeCase{
 
 	{line: "5 days + 1               → 6d (the number inherits days)", input: "5 days + 1", want: "6d"},
 	{line: "6 days / 2               → 3d", input: "6 days / 2", want: "3d"},
-	{line: "from last friday to friday, in weeks, + 0.6, fixed 2", input: "from last friday to friday, in weeks, + 0.6, fixed 2", want: "0.74 weeks"},
+	{line: "from monday to friday, in weeks, + 0.6, fixed 2  → 1.31 weeks", input: "from monday to friday, in weeks, + 0.6, fixed 2", want: "1.31 weeks"},
 	{line: "5 / 2, round             → 3 (also ceil, floor, abs)", input: "5 / 2, round", want: "3"},
 	{line: "1 / 8, fix 3             → 0.125", input: "1 / 8, fix 3", want: "0.125"},
 
@@ -65,10 +65,10 @@ var readmeCases = []readmeCase{
 	{line: "during 6 weeks, starting …", input: "during 6 weeks, starting next monday", want: "2026-11-16 → 2026-12-27"},
 	// Closed inclusive date range 2026-11-16 .. 2026-11-20.
 	{line: "<a> .. <b>", input: "2026-11-16 .. 2026-11-20", want: "2026-11-16 → 2026-11-20"},
-	{line: "how many <unit> between <a> and <b>", input: "how many days between 2026-11-16 and 2026-11-20", want: "4 days"},
+	{line: "how many <unit> between <a> and <b>  → the distance: 4 days from the 16th to the 20th", input: "how many days between 2026-11-16 and 2026-11-20", want: "4 days"},
 	{line: "days to 2027-01-01       → shorthand count from today/now", input: "days to 2027-01-01", want: "48 days"},
 	{line: "days to 2027", input: "days to 2027", want: "48 days"},
-	{line: "days from 2026-11-16 to 2026-11-20", input: "days from 2026-11-16 to 2026-11-20", want: "4 days"},
+	{line: "days from 2026-11-16 to 2026-11-20   → counts both ends: 5 days", input: "days from 2026-11-16 to 2026-11-20", want: "5 days"},
 
 	// Conditionals & aliases
 	{line: "if today is friday, from today to next friday, else from last friday to this friday", input: "if today is friday, from today to next friday, else from last friday to this friday", want: "2026-11-13 → 2026-11-13"},

@@ -19,7 +19,7 @@ func TestFormatStage(t *testing.T) {
 		{"now, format iso", Options{Pattern: "human"}, "2026-11-14T14:30:00-06:00", ""}, // overrides -f
 		{"today, format json", Options{}, "2026-11-14", "json"},
 		{"today, format yaml", Options{Pattern: "human"}, "2026-11-14", "yaml"},
-		{"today + 1d, format unix", Options{}, "1794774600", ""},
+		{"today + 1d, format unix", Options{}, "1794722400", ""},
 		{"today", Options{Pattern: "dd-MM-yyyy"}, "14-11-2026", ""}, // -f still works without the stage
 	}
 	for _, tc := range tests {

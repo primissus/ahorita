@@ -204,13 +204,13 @@ func TestUnitAwareNumberConversionsAndArithmetic(t *testing.T) {
 		{
 			name:  "add unitless lhs to unit-bearing rhs then convert",
 			ctx:   baseCtx,
-			input: "1 + (days from 2026-11-16 to 2026-11-17), in hours",
+			input: "1 + (days between 2026-11-16 and 2026-11-17), in hours",
 			want:  "48 hours",
 		},
 		{
 			name:  "multiply unitless lhs by unit-bearing rhs then convert",
 			ctx:   baseCtx,
-			input: "2 * (days from 2026-11-16 to 2026-11-17), in hours",
+			input: "2 * (days between 2026-11-16 and 2026-11-17), in hours",
 			want:  "48 hours",
 		},
 
@@ -218,19 +218,19 @@ func TestUnitAwareNumberConversionsAndArithmetic(t *testing.T) {
 		{
 			name:  "add days and hours converts rhs into lhs unit",
 			ctx:   baseCtx,
-			input: "(days from 2026-11-16 to 2026-11-17) + (hours from 2026-11-16 00:00 to 2026-11-16 12:00)",
+			input: "(days between 2026-11-16 and 2026-11-17) + (hours between 2026-11-16 00:00 and 2026-11-16 12:00)",
 			want:  "1.5 days",
 		},
 		{
 			name:  "add days and hours then convert to hours",
 			ctx:   baseCtx,
-			input: "(days from 2026-11-16 to 2026-11-17) + (hours from 2026-11-16 00:00 to 2026-11-16 12:00), in hours",
+			input: "(days between 2026-11-16 and 2026-11-17) + (hours between 2026-11-16 00:00 and 2026-11-16 12:00), in hours",
 			want:  "36 hours",
 		},
 		{
 			name:  "subtract hours from days then convert to hours",
 			ctx:   baseCtx,
-			input: "(days from 2026-11-16 to 2026-11-18) - (hours from 2026-11-16 00:00 to 2026-11-16 12:00), in hours",
+			input: "(days between 2026-11-16 and 2026-11-18) - (hours between 2026-11-16 00:00 and 2026-11-16 12:00), in hours",
 			want:  "36 hours",
 		},
 
@@ -318,19 +318,19 @@ func TestUnitAwareNumberConversionsAndArithmetic(t *testing.T) {
 		{
 			name:    "incompatible units in addition error",
 			ctx:     baseCtx,
-			input:   "(days from 2026-11-16 to 2026-11-17) + (months from 2026-01-01 to 2026-02-01)",
+			input:   "(days between 2026-11-16 and 2026-11-17) + (months between 2026-01-01 and 2026-02-01)",
 			wantErr: "no fixed length",
 		},
 		{
 			name:    "product of two unit-bearing numbers drops unit",
 			ctx:     baseCtx,
-			input:   "(days from 2026-11-16 to 2026-11-18) * (days from 2026-11-16 to 2026-11-18), in hours",
+			input:   "(days between 2026-11-16 and 2026-11-18) * (days between 2026-11-16 and 2026-11-18), in hours",
 			wantErr: "cannot convert a number to hour",
 		},
 		{
 			name:    "quotient of two unit-bearing numbers drops unit",
 			ctx:     baseCtx,
-			input:   "(days from 2026-11-16 to 2026-11-20) / (days from 2026-11-16 to 2026-11-18), in hours",
+			input:   "(days between 2026-11-16 and 2026-11-20) / (days between 2026-11-16 and 2026-11-18), in hours",
 			wantErr: "cannot convert a number to hour",
 		},
 	}

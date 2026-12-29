@@ -179,7 +179,7 @@ Unit letters: `s`, `m` (minute), `h`, `d`, `w`, `M` (month), `y`. Words always w
 ```
 today
 now - 1d
-today + 3 days
+today + 3 days           → stays a date (now + 3 days keeps the time)
 2026-06-02 + 2d
 2026-06-02 - 1h
 date1 - date2            → a length that remembers both ends
@@ -187,10 +187,12 @@ date1 - date2            → a length that remembers both ends
 2 * (1h + 30m)
 5 days + 1               → 6d (the number inherits days)
 6 days / 2               → 3d
-from last friday to friday, in weeks, + 0.6, fixed 2
+from monday to friday, in weeks, + 0.6, fixed 2  → 1.31 weeks
 5 / 2, round             → 3 (also ceil, floor, abs)
 1 / 8, fix 3             → 0.125
 ```
+
+`today` plus or minus days, weeks, months, years or business days is a date. Clock units on `today` count from the current time (`today + 24h` is this time tomorrow).
 
 A bare number added to or subtracted from a single-unit duration inherits that unit. Mixed durations require an explicit unit. Calendar days, months, and business days cannot have fractional components; division must yield whole components. `fix` / `fixed` controls displayed decimal places (0–15). Math functions accept numbers, either as pipeline stages or as calls such as `round(5 / 2)`.
 
@@ -224,11 +226,13 @@ yesterday 2pm - now, in hours
 during 2 days
 during 6 weeks, starting …
 <a> .. <b>
-how many <unit> between <a> and <b>
+how many <unit> between <a> and <b>  → the distance: 4 days from the 16th to the 20th
 days to 2027-01-01       → shorthand count from today/now
 days to 2027
-days from 2026-11-16 to 2026-11-20
+days from 2026-11-16 to 2026-11-20   → counts both ends: 5 days
 ```
+
+`<unit> from A to B` counts both ends, exactly like `from A to B, in <unit>`: `days from tuesday to friday` is `4 days`. The other forms measure the distance and leave the start out: `days between tuesday and friday` is `3 days`, `friday - tuesday` is `3d`, and `days to 2027` is `48 days`. `inclusive` and `--count-inclusive` add the missing end to a distance; they never change `from … to`.
 
 **Conditionals & aliases**
 ```

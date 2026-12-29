@@ -1,6 +1,7 @@
 # Decisions made
 
 > One entry per decision. What matters is the "why" and what was rejected.
+> IDs like `Audit 1.1` point at the audit fixes approved on 2026-12-29.
 > IDs like `3.5` point at `QUESTIONS.md`; `C.2`, `N7`, `F.1` point at `QUESTIONS-2.md`.
 > Status: `current` (settled), `proposed` (Claude's reading of an answer, waiting for the user's confirmation), `deferred`, `open`.
 
@@ -123,6 +124,7 @@
 - **Decision:** End dates are not counted by default (Monday → Friday = 4). The `inclusive` keyword counts them. The default is configurable.
 - **Why:** Matches plain date subtraction.
 - **Rejected:** Always inclusive; inclusive only for business days.
+- **Amendment (2026-12-29):** `<unit> from A to B` counts both ends, so it equals `from A to B, in <unit>` (see Audit 1.5). `between A and B`, `B - A`, `<unit> to X` and `<unit> since X` stay distances; `inclusive` and `count_inclusive` apply only to those.
 - **Status:** current
 
 ### 2026-11-14 · 3.8 Day words vs "ago"
@@ -148,6 +150,18 @@
 - **Why:** The answer is 89–92 depending on the start.
 - **Rejected:** Counting from today silently; average month length.
 - **Status:** current. The exact anchored syntax is proposed in N7.
+
+### 2026-12-29 · Audit 1.1 `today` arithmetic
+- **Decision:** `today` ± days, weeks, months, years or business days is a date. Clock units on `today` still count from the current time (`today + 24h` = this time tomorrow), also after calendar units (`today + 1d + 2h`).
+- **Why:** `today` is a date, so `(today + 3d) - today` must be `3d` and `today + 1d == tomorrow` must hold.
+- **Rejected:** Promoting every `today` arithmetic to `now`.
+- **Status:** current
+
+### 2026-12-29 · Audit 1.5 Counting `from … to`
+- **Decision:** `<unit> from A to B` is evaluated as the span `from A to B` and then converted, so both ends count: `days from tuesday to friday` = 4 days, `mondays from` one Monday `to` the next = 2. It ignores `inclusive` and `count_inclusive`, so nothing is counted twice.
+- **Why:** The same words gave 4 or 5 days depending on where the unit was typed.
+- **Rejected:** Making every count inclusive.
+- **Status:** current
 
 ## Timezones
 

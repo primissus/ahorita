@@ -104,13 +104,13 @@ func TestWeek(t *testing.T) {
 		input   string
 		weekOne string
 		want    string
-		wantErr bool
+		wantErr string
 	}{
 		{name: "week 2", input: "week 2", want: "2026-01-05 → 2026-01-11"},
 		{name: "week 1", input: "week 1", want: "2025-12-29 → 2026-01-04"},
 		{name: "week 53", input: "week 53", want: "2026-12-28 → 2027-01-03"},
-		{name: "week 54 error", input: "week 54", wantErr: true},
-		{name: "week 0 error", input: "week 0", wantErr: true},
+		{name: "week 54 error", input: "week 54", wantErr: "starts after the period ends"},
+		{name: "week 0 error", input: "week 0", wantErr: "must be at least 1"},
 		{name: "2nd week, h2", input: "2nd week, h2", want: "2026-07-06 → 2026-07-12"},
 		{name: "2nd week of march", input: "2nd week of march", want: "2026-03-09 → 2026-03-15"},
 		{name: "WeekOne days 2nd week h2", input: "2nd week, h2", weekOne: "days", want: "2026-07-08 → 2026-07-14"},
@@ -126,9 +126,12 @@ func TestWeek(t *testing.T) {
 				ctx.Cfg.WeekOne = tc.weekOne
 			}
 			got, err := Eval(tc.input, ctx)
-			if tc.wantErr {
+			if tc.wantErr != "" {
 				if err == nil {
 					t.Fatalf("Eval(%q) = %s, want error", tc.input, got.String())
+				}
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Eval(%q) error = %q, want substring %q", tc.input, err, tc.wantErr)
 				}
 				return
 			}
@@ -150,7 +153,7 @@ func TestBound(t *testing.T) {
 		input   string
 		strict  *bool
 		want    string
-		wantErr bool
+		wantErr string
 	}{
 		{name: "end of day, today", input: "end of day, today", want: "2026-11-14T23:59:59-06:00"},
 		{name: "end of week, this week", input: "end of week, this week", want: "2026-11-15T23:59:59-06:00"},
@@ -165,7 +168,7 @@ func TestBound(t *testing.T) {
 		{name: "start of minute", input: "start of minute", want: "2026-11-14T14:30:00-06:00"},
 		{name: "end of year", input: "end of year", want: "2026-12-31T23:59:59-06:00"},
 		{name: "non-strict fin de semana", input: "fin de semana", strict: ptrBool(false), want: "2026-11-15T23:59:59-06:00"},
-		{name: "strict fin de semana errors", input: "fin de semana", strict: ptrBool(true), wantErr: true},
+		{name: "strict fin de semana errors", input: "fin de semana", strict: ptrBool(true), wantErr: "ambiguous word"},
 	}
 
 	for _, tc := range tests {
@@ -175,9 +178,12 @@ func TestBound(t *testing.T) {
 				ctx.Cfg.Strict = *tc.strict
 			}
 			got, err := Eval(tc.input, ctx)
-			if tc.wantErr {
+			if tc.wantErr != "" {
 				if err == nil {
 					t.Fatalf("Eval(%q) = %s, want error", tc.input, got.String())
+				}
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Eval(%q) error = %q, want substring %q", tc.input, err, tc.wantErr)
 				}
 				return
 			}

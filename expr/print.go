@@ -184,6 +184,9 @@ func (n Node) String() string {
 		if n.Args[1].Op == "default_from" {
 			return "how many " + printPluralTarget(n.Args[0]) + " to " + n.Args[2].String()
 		}
+		if n.Text == "from" {
+			return "how many " + printPluralTarget(n.Args[0]) + " from " + n.Args[1].String() + " to " + n.Args[2].String()
+		}
 		return "how many " + printPluralTarget(n.Args[0]) + " between " + n.Args[1].String() + " and " + n.Args[2].String()
 	case "default_from":
 		return "now"

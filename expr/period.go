@@ -904,9 +904,33 @@ func countUnits(pos int, start, end time.Time, unit string, isWeekday bool, incl
 	}
 }
 
+// evalCountSpan counts "<unit> from A to B" over the span "from A to B", so both ends are in.
+func (ev *evaluator) evalCountSpan(n Node, in Value) (Value, error) {
+	span, err := ev.evalSpan(Node{Op: "span", Pos: n.Pos, Args: n.Args[1:]}, in)
+	if err != nil {
+		return Value{}, err
+	}
+	what := n.Args[0]
+	if what.Op != "weekday" {
+		return ev.evalTo(Node{Op: "to", Pos: n.Pos, Args: n.Args[:1]}, span, false)
+	}
+	last := span.End.Add(-time.Nanosecond)
+	if last.Before(span.T) {
+		last = span.T
+	}
+	count, err := countUnits(what.Pos, span.T, last, what.Text, true, true, ev.ctx)
+	if err != nil {
+		return Value{}, err
+	}
+	return Value{Kind: KNumber, N: count}, nil
+}
+
 func (ev *evaluator) evalCount(n Node, in Value, explicitInclusive bool) (Value, error) {
 	if len(n.Args) < 3 {
 		return Value{}, &Error{Pos: n.Pos, Msg: "invalid count expression"}
+	}
+	if n.Text == "from" {
+		return ev.evalCountSpan(n, in)
 	}
 	var fromVal, toVal Value
 	var err error

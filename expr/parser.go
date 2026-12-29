@@ -107,7 +107,7 @@ AST Node Op table (contract with the evaluator):
 	take          | count                   | -
 	explain       | -                       | -
 	span          | -                       | from, to
-	count         | -                       | unit | weekday, from, to
+	count         | "" (distance) | from    | unit | weekday, from, to ("from" counts both ends)
 	inclusive     | -                       | wrapped stage node
 	to            | -                       | unit | zone | key
 	key           | keyword text            | -
@@ -1452,6 +1452,9 @@ func (p *parser) finishCount(pos int, what Node) (Node, error) {
 	toVal, err := p.parseExpr(bpAdd)
 	if err != nil {
 		return Node{}, err
+	}
+	if sep == "to" {
+		return Node{Op: "count", Pos: pos, Text: "from", Args: []Node{what, shareZone(fromVal, toVal), toVal}}, nil
 	}
 	return Node{Op: "count", Pos: pos, Args: []Node{what, fromVal, toVal}}, nil
 }

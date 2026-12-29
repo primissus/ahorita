@@ -43,6 +43,8 @@ Known domain traps and v1 gotchas caught during design and acceptance testing:
 - **What was built (plan 9):** `expr/business.go` defines MX holidays directly from Ley Federal del Trabajo art. 74 (including the October 1 presidential inauguration every 6 years starting in 2024) with both English and Spanish names, and does not use `cal/v2/mx`. Election days (LFT art. 74, IX) have no fixed rule and can be supplied via a `--calendar` days-off file. All 46 other country packages in `rickar/cal/v2` that export a top-level `Holidays` list are wired and filtered by `ObservancePublic` (upstream `rickar/cal/v2` caveats remain in some countries: e.g., `GB` marks all bank holidays `ObservanceBank`, `IE`/`BR`/`PL`/`LT`/`NC` omit `Type` on some public holidays, `CA`/`NZ`/`ZA` mark Christmas/Boxing Day/Day of Goodwill `ObservanceBank`, `GR` names Jan 1 `"Xristougenna"`, and `AU` exposes only per-state slices rather than a national `Holidays` variable).
 
 ## Things that look broken but are intentional
+- `today + (now - today)` isn't `now`: clock units on `today` count from the current time, not from midnight (Audit 1.1). For any other date or date-time, `a + (b - a) = b` holds (`expr/property_test.go`).
+- `days from 2026 to 2027` is `366 days`: the end is 2027-01-01 and it counts (Audit 1.5). `days in 2026` is `365 days`.
 - `yesterday` has no time of day; `2d ago` does (decision 3.8).
 - `last week` is a span, not a date (decision 2.3).
 - `on aug 20th` can be in the past (decision 3.2).

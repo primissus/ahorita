@@ -264,24 +264,31 @@ func evalSub(pos int, lhs, rhs Value, ctx Context) (Value, error) {
 	}
 }
 
+// withClockOf puts now's time of day on date.
+func withClockOf(date, now time.Time) time.Time {
+	y, m, d := date.Date()
+	if ny, nm, nd := now.Date(); ny == y && nm == m && nd == d {
+		return now
+	}
+	h, mi, s := now.Clock()
+	return time.Date(y, m, d, h, mi, s, now.Nanosecond(), date.Location())
+}
+
 func shiftValueByDur(pos int, lhs Value, d Duration, ctx Context, isSub bool) (Value, error) {
 	switch lhs.Kind {
 	case KDate:
 		base := lhs.T
-		if lhs.TodayNow {
-			base = ctx.Now.In(ctxLoc(ctx))
+		if lhs.TodayNow && d.Nanos != 0 {
+			base = withClockOf(lhs.T, ctxNow(ctx))
 		}
 		t, err := addDurationCtx(pos, base, d, ctx)
 		if err != nil {
 			return Value{}, err
 		}
-		if lhs.TodayNow {
-			return Value{Kind: KDateTime, T: t, Local: false}, nil
-		}
 		if d.Nanos == 0 {
-			return Value{Kind: KDate, T: t, Local: lhs.Local}, nil
+			return Value{Kind: KDate, T: t, Local: lhs.Local, TodayNow: lhs.TodayNow}, nil
 		}
-		return Value{Kind: KDateTime, T: t, Local: lhs.Local}, nil
+		return Value{Kind: KDateTime, T: t, Local: lhs.Local && !lhs.TodayNow}, nil
 	case KDateTime:
 		t, err := addDurationCtx(pos, lhs.T, d, ctx)
 		if err != nil {

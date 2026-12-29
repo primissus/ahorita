@@ -1,6 +1,7 @@
 package expr
 
 import (
+	"strings"
 	"testing"
 	"time"
 	_ "time/tzdata"
@@ -28,7 +29,12 @@ func TestCases(t *testing.T) {
 		input      string
 		opts       Options
 		noHolidays bool
+		now        string // wall clock in tz; "" = the reference now
+		tz         string // "" = the reference zone
+		lang       Lang
+		strict     bool
 		want       string
+		wantErr    string
 		skip       string
 	}{
 		{id: "1", input: "today", want: "2026-11-14"},
@@ -38,7 +44,7 @@ func TestCases(t *testing.T) {
 		{id: "5", input: "yesterday", want: "2026-11-13"},
 		{id: "6", input: "2d ago", want: "2026-11-12T14:30:00-06:00"},
 		{id: "7", input: "last week", want: "2026-11-02 → 2026-11-08"},
-		{id: "8", input: "today - 1w", want: "2026-11-07T14:30:00-06:00"},
+		{id: "8", input: "today - 1w", want: "2026-11-07"},
 		{id: "9", input: "closest monday", want: "2026-11-16"},
 		{id: "10", input: "today - 1w, monday", want: "2026-11-02"},
 		{id: "11", input: "past monday", want: "2026-11-09"},
@@ -99,11 +105,11 @@ func TestCases(t *testing.T) {
 		{id: "46", input: "now to california", want: "2026-11-14T12:30:00-08:00 America/Los_Angeles"},
 		{id: "47", input: "now to los_angels", want: "2026-11-14T12:30:00-08:00 America/Los_Angeles"},
 		{id: "48", input: "2 * (1h + 30m)", want: "3h"},
-		{id: "49", input: "today + 3 days", want: "2026-11-17T14:30:00-06:00"},
+		{id: "49", input: "today + 3 days", want: "2026-11-17"},
 		{id: "50", input: "days to 2027-01-01", want: "48 days"},
 		{id: "51", input: "days to 2027", want: "48 days"},
 		{id: "52", input: "how many days to 2027", want: "48 days"},
-		{id: "53", input: "days from 2026-11-16 to 2026-11-20", want: "4 days"},
+		{id: "53", input: "days from 2026-11-16 to 2026-11-20", want: "5 days"},
 		{id: "54", input: "EoD", want: "2026-11-14T23:59:59-06:00"},
 		{id: "55", input: "SoD", want: "2026-11-14"},
 		{id: "56", input: "EoM", want: "2026-11-30T23:59:59-06:00"},
@@ -124,13 +130,21 @@ func TestCases(t *testing.T) {
 		{id: "71", input: "1500ms in seconds", want: "1.5 seconds"},
 		{id: "72", input: "1y in halfs", want: "2 halves"},
 		{id: "73", input: "1y in quarters", want: "4 quarters"},
-		{id: "74", input: "oncall week = from last friday to this friday", want: "2026-11-13 → 2026-11-13"},
+		{id: "74", input: "oncall week = from last friday to this friday", now: "2026-11-11T14:30", want: "2026-11-06 → 2026-11-13"},
 		{id: "75", input: "oncall week = if today is friday, from today to next friday, else from last friday to this friday", want: "2026-11-13 → 2026-11-13"},
 		{id: "76", input: "14:00 in pst, in cst, -50m * 4", want: "2026-11-14T12:40:00-06:00"},
 		{id: "77", input: "18:00 - 9:00, in minutes, *5, -30m * 5, + (8:00 pst, in cst)", want: "2026-11-16T04:30:00-06:00"},
 		{id: "78", input: "18:00 - 9:00", want: "9h"},
 		{id: "79", input: "8:00 pst, in cst", want: "2026-11-14T10:00:00-06:00"},
 		{id: "80", input: "2026-07-15 8:00 in los_angeles, in cst", want: "2026-07-15T09:00:00-06:00"},
+		{id: "81", input: "today + 1 business day", want: "2026-11-17"},
+		{id: "82", input: "(today + 3d) - today", want: "3d"},
+		{id: "83", input: "if today + 1d == tomorrow, 1d, else 2d", want: "1d"},
+		{id: "84", input: "today + 24h", want: "2026-11-15T14:30:00-06:00"},
+		{id: "85", input: "days from tuesday to friday", want: "4 days"},
+		{id: "86", input: "from tuesday to friday, in days", want: "4 days"},
+		{id: "87", input: "hours from 9am to 5pm", want: "8 hours"},
+		{id: "88", input: "days between 2026-11-16 and 2026-11-20", want: "4 days"},
 	}
 
 	for _, tc := range cases {
@@ -142,7 +156,30 @@ func TestCases(t *testing.T) {
 			if tc.noHolidays {
 				c.Cfg.Country = ""
 			}
+			if tc.lang != "" {
+				c.Cfg.Lang = tc.lang
+			}
+			c.Cfg.Strict = tc.strict
+			if tc.tz != "" {
+				c.Loc = mustLoc(t, tc.tz)
+			}
+			if tc.now != "" {
+				now, err := time.ParseInLocation("2006-01-02T15:04", tc.now, c.Loc)
+				if err != nil {
+					t.Fatalf("case %s: bad now %q: %v", tc.id, tc.now, err)
+				}
+				c.Now = now
+			}
 			got, err := Eval(tc.input, c)
+			if tc.wantErr != "" {
+				if err == nil {
+					t.Fatalf("case %s (%q) = %q, want error containing %q", tc.id, tc.input, got, tc.wantErr)
+				}
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("case %s (%q) error = %q, want substring %q", tc.id, tc.input, err, tc.wantErr)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("case %s (%q) unexpected error: %v", tc.id, tc.input, err)
 			}

@@ -6,6 +6,7 @@
 - **Stage** → one step of a pipeline. Either a value (`today - 1w`) or a modifier (`monday`, `end of day`, `to UTC`).
 - **Snap** → a modifier that moves to a boundary or named point: `monday`, `end of day`, `end of week`, `closest monday`.
 - **`today` vs `now`** → `today` is a date. `now` is an instant. `yesterday` = `today - 1d` (a date). `2d ago` = `now - 2d` (keeps the time).
+- **Distance vs count** → `days between A and B`, `B - A` and `days to X` measure the distance and leave the start out. `days from A to B` counts both ends, like the span `from A to B`.
 - **Period** → a named stretch of the calendar (`last week`, `next month`, `Q3`, `sept`). Always evaluates to a span.
 - **Interpret vs convert** → `2pm @ Tokyo` reads the clock time as Tokyo time. `now to Tokyo` shows the same instant on Tokyo's clock.
 - **Output type** → `-t date|datetime|time|range|relative`. Without it, the type follows the result.

@@ -93,7 +93,7 @@ func TestParse(t *testing.T) {
 		{input: "1y in halfs", canonical: "1y | to halves"},
 		{input: "days to 2027-01-01", canonical: "how many days to 2027-01-01"},
 		{input: "days to 2027", canonical: "how many days to 2027"},
-		{input: "days from 2026-11-16 to 2026-11-20", canonical: "how many days between 2026-11-16 and 2026-11-20"},
+		{input: "days from 2026-11-16 to 2026-11-20", canonical: "how many days from 2026-11-16 to 2026-11-20"},
 		{input: "if today is friday, from today to next friday, else from last friday to this friday", canonical: "if today is friday, today .. next friday, else last friday .. this friday"},
 
 		// Additional coverage beyond the big table
@@ -133,7 +133,7 @@ func TestParse(t *testing.T) {
 		{input: "2026-11-20 - 2026-11-16, to business days inclusive", canonical: "2026-11-20 - 2026-11-16 | to business days inclusive"},
 		{input: "2026-11-18 - 2 business days"},
 		{input: "2026-11-14 + 1 business day"},
-		{input: "how many days from 2026-11-16 to 2026-11-20", canonical: "how many days between 2026-11-16 and 2026-11-20"},
+		{input: "how many days from 2026-11-16 to 2026-11-20"},
 		{input: "how many halves between today and tomorrow"},
 		{input: "3 * 2h"},
 		{input: "2h * 2026"},

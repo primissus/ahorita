@@ -42,7 +42,7 @@ type Value struct {
 	Days      bool      // KSpan: made of whole days (or KDur with ends: both ends were dates)
 	HasEnds   bool      // KDur: T and End are set (from a - b)
 	Local     bool      // typed without a zone, so @ / in may still reinterpret it
-	TodayNow  bool      // KDate originated from "today"; today ± dur shifts from ctx.Now
+	TodayNow  bool      // KDate counted from "today"; adding clock units starts at ctx.Now's time of day
 	Items     []Value   // KList
 	Str       string    // KText, KRecurrence
 	Note      string    // non-fatal warning (e.g. cron weekday/DST shift across zones)

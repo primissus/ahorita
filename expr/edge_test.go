@@ -1,6 +1,7 @@
 package expr
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -24,7 +25,7 @@ func TestEdge(t *testing.T) {
 		ctx     Context
 		fmtOpts *Options
 		want    string
-		wantErr bool
+		wantErr string
 		skipBug string
 	}
 
@@ -112,7 +113,7 @@ func TestEdge(t *testing.T) {
 			name:    "dst_start/gap_strict_errors",
 			input:   "2026-03-08 02:30",
 			ctx:     nyMar8Strict,
-			wantErr: true,
+			wantErr: "does not exist",
 		},
 		{
 			name:  "dst_start/end_of_day",
@@ -155,7 +156,7 @@ func TestEdge(t *testing.T) {
 			name:    "dst_end/overlap_strict_errors",
 			input:   "2026-11-01 01:30",
 			ctx:     nyNov1Strict,
-			wantErr: true,
+			wantErr: "is ambiguous",
 		},
 		{
 			name:  "dst_end/hours_between",
@@ -205,7 +206,7 @@ func TestEdge(t *testing.T) {
 			name:    "leap/2026-02-29_invalid",
 			input:   "2026-02-29",
 			ctx:     ref,
-			wantErr: true,
+			wantErr: "invalid date",
 		},
 
 		// --- Month ends ---
@@ -395,9 +396,12 @@ func TestEdge(t *testing.T) {
 				t.Skip(tc.skipBug)
 			}
 			v, err := Eval(tc.input, tc.ctx)
-			if tc.wantErr {
+			if tc.wantErr != "" {
 				if err == nil {
-					t.Fatalf("Eval(%q) = %s, want error", tc.input, v)
+					t.Fatalf("Eval(%q) = %s, want error containing %q", tc.input, v, tc.wantErr)
+				}
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Eval(%q) error = %q, want substring %q", tc.input, err, tc.wantErr)
 				}
 				return
 			}
